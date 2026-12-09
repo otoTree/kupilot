@@ -1,0 +1,12 @@
+{
+  "name": "kupilot",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --dir apps/web dev",
+    "build": "pnpm --dir apps/web build",
+    "test": "pnpm --dir apps/web test -- --run",
+    "lint": "pnpm --dir apps/web lint"
+  }
+}
+

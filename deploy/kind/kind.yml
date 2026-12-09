@@ -1,0 +1,21 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: kupilot-dev
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 16443
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 18080
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 31443
+        hostPort: 18443
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 30173
+        hostPort: 15173
+        listenAddress: "127.0.0.1"
+        protocol: TCP

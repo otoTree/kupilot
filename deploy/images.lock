@@ -1,0 +1,10 @@
+version: 1
+images:
+  kindNode: kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5
+  postgres: postgres:16.10-alpine
+  redis: redis:7.4.5-alpine
+  nats: nats:2.11.8-alpine
+  minio: minio/minio:RELEASE.2025-07-23T15-54-02Z
+  minioClient: minio/mc:RELEASE.2025-07-21T05-28-08Z
+  dex: ghcr.io/dexidp/dex:v2.41.1
+  otelCollector: otel/opentelemetry-collector-contrib:0.135.0

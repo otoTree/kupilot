@@ -1,0 +1,1154 @@
+openapi: 3.1.0
+info:
+  title: KubePilot API
+  version: 0.3.0
+  description: KubePilot tenant control-plane API with OIDC, tenant context, idempotency, and optimistic concurrency.
+servers:
+  - url: http://127.0.0.1:18080/api/v1
+paths:
+  /version:
+    get:
+      operationId: getVersion
+      responses:
+        "200":
+          description: Build and API version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/VersionResponse"}
+  /health:
+    get:
+      operationId: getHealth
+      responses:
+        "200":
+          description: Liveness status
+  /me:
+    get:
+      operationId: getCurrentUser
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Current user, tenant, and roles
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/CurrentUser"}
+        "401": {$ref: "#/components/responses/Error"}
+  /tenants/current:
+    get:
+      operationId: getCurrentTenant
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Current tenant
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Tenant"}
+  /projects:
+    get:
+      operationId: listProjects
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Tenant projects
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items:
+                            type: array
+                            items: {$ref: "#/components/schemas/Project"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createProject
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateProjectRequest"}
+      responses:
+        "201":
+          description: Project created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /projects/{project_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    patch:
+      operationId: updateProject
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, status]
+              properties:
+                name: {type: string, minLength: 1}
+                status: {type: string, enum: [active, archived]}
+      responses:
+        "200": {description: Project updated}
+        "412": {$ref: "#/components/responses/Error"}
+  /projects/{project_id}/environments:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      operationId: listEnvironments
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Project environments
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: {$ref: "#/components/schemas/Environment"}
+    post:
+      operationId: createEnvironment
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateEnvironmentRequest"}
+      responses:
+        "201":
+          description: Environment created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Environment"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /environments/{environment_id}:
+    patch:
+      operationId: updateEnvironment
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: environment_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200": {description: Environment updated}
+        "412": {$ref: "#/components/responses/Error"}
+  /applications:
+    get:
+      operationId: listApplications
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: project_id
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Tenant applications, optionally filtered by project
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: {$ref: "#/components/schemas/Application"}
+    post:
+      operationId: createApplication
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateApplicationRequest"}
+      responses:
+        "201":
+          description: Application created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data: {$ref: "#/components/schemas/Application"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /applications/{application_id}:
+    patch:
+      operationId: updateApplication
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: application_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200": {description: Application updated}
+        "412": {$ref: "#/components/responses/Error"}
+  /audit-events:
+    get:
+      operationId: listAuditEvents
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: Tenant audit events in reverse chronological order
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items: {$ref: "#/components/schemas/AuditEvent"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /operations/{operation_id}:
+    parameters:
+      - $ref: "#/components/parameters/OperationID"
+    get:
+      operationId: getOperation
+      security: [{bearerAuth: []}]
+      responses:
+        "200": {description: Operation state}
+        "404": {$ref: "#/components/responses/Error"}
+  /operations/{operation_id}:cancel:
+    parameters:
+      - $ref: "#/components/parameters/OperationID"
+    post:
+      operationId: cancelOperation
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {description: Cancellation accepted}
+        "409": {$ref: "#/components/responses/Error"}
+  /operations/{operation_id}/events:
+    parameters:
+      - $ref: "#/components/parameters/OperationID"
+    get:
+      operationId: streamOperationEvents
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: {type: integer, format: int64}
+      responses:
+        "200":
+          description: Server-sent operation event stream
+          content:
+            text/event-stream: {schema: {type: string}}
+  /members:
+    get:
+      operationId: listMembers
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Tenant members
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items: {type: array, items: {$ref: "#/components/schemas/Member"}}
+  /roles:
+    get:
+      operationId: listRoles
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Tenant roles
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items: {type: array, items: {$ref: "#/components/schemas/Role"}}
+    post:
+      operationId: createRole
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateRoleRequest"}
+      responses:
+        "201":
+          description: Role created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties: {data: {$ref: "#/components/schemas/Role"}}
+  /roles/{role_id}:
+    patch:
+      operationId: updateRole
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: role_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200": {description: Custom role updated}
+        "412": {$ref: "#/components/responses/Error"}
+  /role-bindings:
+    post:
+      operationId: createRoleBinding
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateRoleBindingRequest"}
+      responses:
+        "201":
+          description: Role binding created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Envelope"}
+                  - type: object
+                    properties: {data: {$ref: "#/components/schemas/RoleBinding"}}
+  /role-bindings/{binding_id}:
+    delete:
+      operationId: deleteRoleBinding
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: binding_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204": {description: Role binding deleted}
+  /ops/credential-profiles:
+    get:
+      operationId: listCredentialProfiles
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Credential references without secret material}}
+    post:
+      operationId: createCredentialProfile
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateCredentialProfileRequest"}}}}
+      responses: {"201": {description: Credential reference created}, "400": {$ref: "#/components/responses/Error"}}
+  /ops/hosts:
+    get:
+      operationId: listHosts
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Centrally managed hosts}}
+    post:
+      operationId: createHost
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateHostRequest"}}}}
+      responses: {"201": {description: Host registered}, "409": {$ref: "#/components/responses/Error"}}
+  /ops/clusters:
+    get:
+      operationId: listClusters
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Platform clusters}}
+    post:
+      operationId: createCluster
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateClusterRequest"}}}}
+      responses:
+        "202": {description: Provisioning accepted and Operation returned}
+  /ops/provisioning-tasks/{task_id}:
+    get:
+      operationId: getProvisioningTask
+      security: [{bearerAuth: []}]
+      parameters: [{name: task_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: Provisioning task and current step}}
+  /ops/clusters/{cluster_id}/registration-tokens:
+    get:
+      operationId: listAgentRegistrationTokens
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ClusterID"}]
+      responses:
+        "200": {description: Registration token metadata; plaintext token is never returned by list APIs}
+    post:
+      operationId: issueAgentRegistrationToken
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ClusterID"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IssueAgentRegistrationTokenRequest"}
+      responses:
+        "201":
+          description: Token issued. The plaintext token is returned only on the initial successful request and responses must not be cached.
+        "404": {$ref: "#/components/responses/Error"}
+  /ops/clusters/{cluster_id}/registration-tokens/{token_id}:
+    delete:
+      operationId: revokeAgentRegistrationToken
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ClusterID"}
+        - {name: token_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses:
+        "204": {description: Token revoked idempotently}
+  /agent/registrations:exchange:
+    post:
+      operationId: exchangeAgentRegistrationToken
+      description: Public bootstrap endpoint. A stable exchange_id makes an identical retry return the same bootstrap session without allowing another registration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExchangeAgentRegistrationTokenRequest"}
+      responses:
+        "201":
+          description: Token atomically consumed and bootstrap session created
+          headers:
+            Cache-Control: {schema: {type: string}, description: Always no-store}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+  /agent/bootstrap-sessions/{session_id}/certificate:
+    post:
+      operationId: issueAgentCertificate
+      description: Signs a client certificate only when the CSR proves possession of the public key fingerprint bound during token exchange.
+      parameters:
+        - {name: session_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [csr_pem]
+              properties:
+                csr_pem: {type: string, maxLength: 32768, writeOnly: true}
+      responses:
+        "201": {description: Agent client certificate and CA chain; private key is never uploaded or returned}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+  /ops/clusters/{cluster_id}/agent-certificates:
+    get:
+      operationId: listAgentCertificates
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ClusterID"}]
+      responses: {"200": {description: Agent certificate metadata without private key material}}
+  /ops/clusters/{cluster_id}/agents:
+    get:
+      operationId: listAgentConnections
+      description: Returns durable Agent connection, heartbeat and acknowledged sequence state.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ClusterID"}]
+      responses: {"200": {description: Agent connection state; stale is derived from the heartbeat lease}}
+  /ops/clusters/{cluster_id}/resources:
+    get:
+      operationId: listClusterResourceSummaries
+      description: Returns allowlisted Kubernetes resource summaries. Secret objects and Secret bytes are never returned.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ClusterID"}
+        - {name: kind, in: query, required: false, schema: {type: string, enum: [Deployment, StatefulSet, Pod, Service, PersistentVolumeClaim, Event]}}
+        - {name: namespace, in: query, required: false, schema: {type: string, maxLength: 253}}
+        - {name: include_deleted, in: query, required: false, schema: {type: boolean, default: false}}
+      responses: {"200": {description: Allowlisted resource summaries and deletion tombstones}}
+  /ops/clusters/{cluster_id}/agent-commands:
+    get:
+      operationId: listAgentCommands
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ClusterID"}]
+      responses: {"200": {description: Durable Agent commands and terminal results}}
+    post:
+      operationId: createAgentCommand
+      description: Queues an allowlisted Agent command. Arbitrary shell, YAML and kubectl commands are rejected.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ClusterID"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id, type, payload, ttl_seconds]
+              properties:
+                agent_id: {type: string}
+                type: {type: string, enum: [ping.v1, resync.v1]}
+                namespace: {type: string, maxLength: 63}
+                payload: {type: object}
+                expected_resource_version: {type: integer, format: int64, minimum: 0}
+                ttl_seconds: {type: integer, minimum: 10, maximum: 86400}
+      responses:
+        "202": {description: Command and Operation accepted}
+        "400": {$ref: "#/components/responses/Error"}
+  /ops/clusters/{cluster_id}/agent-certificates/{serial_hex}/revoke:
+    post:
+      operationId: revokeAgentCertificate
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ClusterID"}
+        - {name: serial_hex, in: path, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties: {reason: {type: string, maxLength: 240}}
+      responses: {"204": {description: Certificate revoked}, "404": {$ref: "#/components/responses/Error"}}
+  /artifacts:
+    get:
+      operationId: listArtifacts
+      security: [{bearerAuth: []}]
+      parameters: [{name: application_id, in: query, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: Immutable image artifacts}}
+    post:
+      operationId: registerArtifact
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/RegisterArtifactRequest"}}}}
+      responses: {"201": {description: Artifact registered}, "400": {$ref: "#/components/responses/Error"}}
+  /ops/placement-targets:
+    get:
+      operationId: listOperatorPlacementTargets
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: environment_id, in: query, required: true, schema: {type: string, format: uuid}}
+      responses: {"200": {description: Operator placement targets including physical cluster mapping}}
+    post:
+      operationId: createPlacementTarget
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreatePlacementTargetRequest"}}}}
+      responses: {"201": {description: Placement target created}, "409": {$ref: "#/components/responses/Error"}}
+  /ops/quotas/{environment_id}:
+    parameters:
+      - {name: environment_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getOperatorQuota
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Environment quota and current usage}}
+    put:
+      operationId: upsertQuota
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {name: If-Match, in: header, required: false, description: Omit when creating; quote the current resource version when updating, schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/UpsertQuotaRequest"}}}}
+      responses: {"200": {description: Quota created or updated}, "409": {$ref: "#/components/responses/Error"}}
+  /placement-targets:
+    get:
+      operationId: listEligiblePlacementTargets
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: environment_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: cpu_millis, in: query, schema: {type: integer, format: int64, minimum: 0}}
+        - {name: memory_bytes, in: query, schema: {type: integer, format: int64, minimum: 0}}
+        - {name: replicas, in: query, schema: {type: integer, minimum: 0}}
+        - {name: required_capabilities, in: query, schema: {type: string, description: JSON object matched using containment}}
+      responses: {"200": {description: Logical eligible targets without cluster IDs or infrastructure addresses}}
+  /quotas/{environment_id}:
+    get:
+      operationId: getQuota
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: environment_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses: {"200": {description: Environment quota and current reserved usage}}
+  /releases:
+    get:
+      operationId: listReleases
+      security: [{bearerAuth: []}]
+      parameters: [{name: application_id, in: query, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: Releases}}
+    post:
+      operationId: createRelease
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateReleaseRequest"}}}}
+      responses: {"201": {description: Immutable release snapshot created}}
+  /releases/{release_id}/submit:
+    post:
+      operationId: submitRelease
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      responses: {"200": {description: Release submitted for approval}}
+  /releases/{release_id}/observations:
+    get:
+      operationId: getReleaseObservation
+      description: Returns the tenant-safe workload, Pod, Event and derived replica/restart projection without physical cluster, namespace, node, Pod IP or free-form Event message fields.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}]
+      responses: {"200": {description: Durable release observation projection}}
+  /releases/{release_id}/logs:
+    post:
+      operationId: createReleaseLogRequest
+      description: Queues bounded application-container log retrieval without accepting a physical cluster or namespace.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {pod_name: {type: string}, tail_lines: {type: integer, minimum: 1, maximum: 500}, since_seconds: {type: integer, minimum: 1, maximum: 86400}}}}}}
+      responses: {"202": {description: Durable release log operation queued}}
+  /releases/{release_id}/logs/{request_id}:
+    get:
+      operationId: getReleaseLogRequest
+      description: Returns a bounded and Agent-redacted release log result without cluster or namespace fields.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: "#/components/parameters/ReleaseID"}
+        - {name: request_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses: {"200": {description: Release log request state and safe result}}
+  /releases/{release_id}/window:
+    put:
+      operationId: setReleaseWindow
+      description: Sets a bounded production release window and revokes pending or approved decisions when the governance checksum changes.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IfMatch"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [start, end], properties: {start: {type: string, format: date-time}, end: {type: string, format: date-time}}}}}}
+      responses: {"200": {description: Window and governance checksum updated}, "409": {$ref: "#/components/responses/Error"}}
+  /releases/{release_id}/test-verifications:
+    get:
+      operationId: listTestVerifications
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}]
+      responses: {"200": {description: Snapshot-bound test verification evidence}}
+    post:
+      operationId: createTestVerification
+      description: Records bounded verification evidence from a tester different from the release requester.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [result, evidence], properties: {result: {type: string, enum: [passed, failed]}, comment: {type: string, maxLength: 2000}, evidence: {type: object}}}}}}
+      responses: {"201": {description: Test verification recorded}, "409": {$ref: "#/components/responses/Error"}}
+  /releases/{release_id}/execute:
+    post:
+      operationId: executeRelease
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      responses: {"200": {description: Release execution queued}}
+  /releases/{release_id}/rollback:
+    post:
+      operationId: rollbackRelease
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/ReleaseID"}, {$ref: "#/components/parameters/IdempotencyKey"}]
+      responses: {"200": {description: Rollback release queued}}
+  /approvals:
+    get:
+      operationId: listApprovals
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Pending and decided production approvals}}
+  /approvals/{approval_id}/decision:
+    post:
+      operationId: decideApproval
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: approval_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: {type: string, enum: [approved, rejected]}
+                comment: {type: string}
+      responses: {"200": {description: Approval decided}, "409": {$ref: "#/components/responses/Error"}}
+  /exposures:
+    get:
+      operationId: listExposures
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Application exposure states}}
+    post:
+      operationId: createExposure
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateExposureRequest"}}}}
+      responses: {"201": {description: Exposure and optional domain binding created}}
+  /ops/storage-profiles:
+    post:
+      operationId: createStorageProfile
+      description: Creates a logical StorageProfile backed by one ready connected cluster. Physical cluster identity is never returned by the tenant listing.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateStorageProfileRequest"}}}}
+      responses: {"201": {description: StorageProfile created}, "409": {$ref: "#/components/responses/Error"}}
+  /storage-profiles:
+    get:
+      operationId: listStorageProfiles
+      description: Lists logical storage capabilities available to the current tenant and environment without cluster, node, PVC or PV identifiers.
+      security: [{bearerAuth: []}]
+      parameters: [{name: environment_id, in: query, required: true, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: Tenant-eligible StorageProfiles}}
+  /volumes:
+    get:
+      operationId: listApplicationVolumes
+      security: [{bearerAuth: []}]
+      responses: {"200": {description: Application volumes}}
+    post:
+      operationId: createApplicationVolume
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CreateApplicationVolumeRequest"}}}}
+      responses: {"201": {description: Volume request created}, "400": {$ref: "#/components/responses/Error"}}
+  /volumes/{volume_id}/provision:
+    post:
+      operationId: provisionApplicationVolume
+      description: Queues a namespace-scoped Agent command to either server-side apply a dynamic PVC or validate an existing Bound PVC. The Operation result excludes cluster, Namespace, PVC UID, PV and node identifiers.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: volume_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      responses: {"202": {description: Dynamic PVC operation queued}, "409": {$ref: "#/components/responses/Error"}}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ProjectID:
+      name: project_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    OperationID:
+      name: operation_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    ReleaseID:
+      name: release_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    ClusterID:
+      name: cluster_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 200}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+  responses:
+    Error:
+      description: API error
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+  schemas:
+    Envelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data: {}
+        request_id: {type: string}
+    ErrorResponse:
+      type: object
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            retryable: {type: boolean}
+        request_id: {type: string}
+    VersionResponse:
+      allOf:
+        - {$ref: "#/components/schemas/Envelope"}
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [version, commit, date]
+              properties:
+                version: {type: string}
+                commit: {type: string}
+                date: {type: string}
+    User:
+      type: object
+      required: [id, email, display_name, status]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        display_name: {type: string}
+        status: {type: string, enum: [active, disabled, pending]}
+    Tenant:
+      type: object
+      required: [id, slug, name, status]
+      properties:
+        id: {type: string, format: uuid}
+        slug: {type: string}
+        name: {type: string}
+        status: {type: string, enum: [pending, active, suspended, closed]}
+    CurrentUser:
+      type: object
+      required: [user, tenant, tenants, roles]
+      properties:
+        user: {$ref: "#/components/schemas/User"}
+        tenant: {$ref: "#/components/schemas/Tenant"}
+        tenants: {type: array, items: {$ref: "#/components/schemas/Tenant"}}
+        roles:
+          type: array
+          items: {type: string}
+    Project:
+      type: object
+      required: [id, name, slug, status, resource_version, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        slug: {type: string}
+        status: {type: string, enum: [active, archived]}
+        resource_version: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    Environment:
+      type: object
+      required: [id, project_id, name, type, status, resource_version]
+      properties:
+        id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        name: {type: string}
+        type: {type: string, enum: [development, test, staging, production]}
+        status: {type: string, enum: [active, maintenance, readonly, unavailable]}
+        resource_version: {type: integer, format: int64}
+    Application:
+      type: object
+      required: [id, project_id, name, slug, workload_kind, status, resource_version]
+      properties:
+        id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        name: {type: string}
+        slug: {type: string}
+        workload_kind: {type: string, enum: [Deployment, StatefulSet, CronJob]}
+        status: {type: string, enum: [active, disabled, archived]}
+        resource_version: {type: integer, format: int64}
+    AuditEvent:
+      type: object
+      required: [id, occurred_at, actor_type, action, resource_type, result, request_id, change_summary]
+      properties:
+        id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        actor_id: {type: [string, "null"], format: uuid}
+        actor_type: {type: string}
+        action: {type: string}
+        resource_type: {type: string}
+        resource_id: {type: [string, "null"], format: uuid}
+        result: {type: string}
+        request_id: {type: string}
+        change_summary: {type: object}
+        source_ip: {type: string}
+        user_agent: {type: string}
+        trace_id: {type: string}
+        error_code: {type: string}
+        operation_id: {type: [string, "null"], format: uuid}
+    Member:
+      type: object
+      required: [user_id, email, display_name, status, roles]
+      properties:
+        user_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        display_name: {type: string}
+        status: {type: string}
+        roles: {type: array, items: {type: string}}
+    Permission:
+      type: object
+      required: [resource, action]
+      properties:
+        resource: {type: string}
+        action: {type: string}
+    Role:
+      type: object
+      required: [id, code, name, system, resource_version, permissions]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        system: {type: boolean}
+        resource_version: {type: integer, format: int64}
+        permissions: {type: array, items: {$ref: "#/components/schemas/Permission"}}
+    RoleBinding:
+      type: object
+      required: [id, user_id, role_id]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        role_id: {type: string, format: uuid}
+        project_id: {type: [string, "null"], format: uuid}
+        environment_id: {type: [string, "null"], format: uuid}
+    Operation:
+      type: object
+      required: [id, resource_type, operation_type, status, progress, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        resource_type: {type: string}
+        resource_id: {type: [string, "null"], format: uuid}
+        operation_type: {type: string}
+        status: {type: string, enum: [pending, running, succeeded, failed, cancelled]}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        result: {type: object}
+        error: {type: object}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    CreateRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, permissions]
+      properties:
+        code: {type: string, pattern: "^[a-z][a-z0-9_]{2,63}$"}
+        name: {type: string, minLength: 1}
+        permissions: {type: array, items: {$ref: "#/components/schemas/Permission"}}
+    CreateRoleBindingRequest:
+      type: object
+      additionalProperties: false
+      required: [user_id, role_id]
+      properties:
+        user_id: {type: string, format: uuid}
+        role_id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+    CreateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name: {type: string, minLength: 1}
+        slug: {type: string, pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"}
+    CreateEnvironmentRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type]
+      properties:
+        name: {type: string, minLength: 1}
+        type: {type: string, enum: [development, test, staging, production]}
+    CreateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, name, slug, workload_kind]
+      properties:
+        project_id: {type: string, format: uuid}
+        name: {type: string, minLength: 1}
+        slug: {type: string, pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"}
+        workload_kind: {type: string, enum: [Deployment, StatefulSet, CronJob]}
+    CreateCredentialProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type, secret_ref]
+      properties:
+        name: {type: string, minLength: 1}
+        type: {type: string, enum: [password, private_key, platform_key, vault]}
+        secret_ref: {type: string, minLength: 1, description: Kubernetes Secret or Vault KV v2 reference; never secret bytes}
+    CreateHostRequest:
+      type: object
+      additionalProperties: false
+      required: [name, address, username, credential_profile_id, region]
+      properties:
+        name: {type: string}
+        address: {type: string}
+        ssh_port: {type: integer, minimum: 1, maximum: 65535, default: 22}
+        username: {type: string}
+        credential_profile_id: {type: string, format: uuid}
+        bastion_profile_id: {type: string, format: uuid}
+        region: {type: string}
+        zone: {type: string}
+    CreateClusterRequest:
+      type: object
+      additionalProperties: false
+      required: [name, distribution, kubernetes_version, region, host_ids]
+      properties:
+        name: {type: string}
+        distribution: {type: string, enum: [rke2, k3s, external]}
+        kubernetes_version: {type: string}
+        region: {type: string}
+        host_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
+    IssueAgentRegistrationTokenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        label: {type: string, maxLength: 120}
+        ttl_seconds: {type: integer, format: int64, minimum: 60, maximum: 86400, default: 900}
+    ExchangeAgentRegistrationTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token, cluster_id, exchange_id, agent_id, protocol_version, public_key_fingerprint]
+      properties:
+        token: {type: string, minLength: 40, writeOnly: true}
+        cluster_id: {type: string, format: uuid}
+        exchange_id: {type: string, format: uuid}
+        agent_id: {type: string, minLength: 1, maxLength: 120}
+        protocol_version: {type: string, minLength: 1}
+        public_key_fingerprint: {type: string, minLength: 16, maxLength: 256}
+    RegisterArtifactRequest:
+      type: object
+      additionalProperties: false
+      required: [application_id, image_repository, image_digest]
+      properties:
+        application_id: {type: string, format: uuid}
+        image_repository: {type: string}
+        image_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+        display_tag: {type: string}
+        commit_sha: {type: string}
+        metadata: {type: object}
+    CreateReleaseRequest:
+      type: object
+      additionalProperties: false
+      required: [application_id, environment_id, artifact_id, desired_spec]
+      properties:
+        application_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        artifact_id: {type: string, format: uuid}
+        strategy: {type: string, enum: [rolling], default: rolling}
+        desired_spec: {type: object}
+    ResourceRequest:
+      type: object
+      additionalProperties: false
+      required: [cpu_millis, memory_bytes, replicas]
+      properties:
+        cpu_millis: {type: integer, format: int64, minimum: 1}
+        memory_bytes: {type: integer, format: int64, minimum: 1}
+        replicas: {type: integer, minimum: 1}
+    CreatePlacementTargetRequest:
+      type: object
+      additionalProperties: false
+      required: [environment_id, cluster_id, region, capacity]
+      properties:
+        environment_id: {type: string, format: uuid}
+        cluster_id: {type: string, format: uuid}
+        region: {type: string, minLength: 1}
+        capabilities: {type: object}
+        capacity: {$ref: "#/components/schemas/ResourceRequest"}
+    UpsertQuotaRequest:
+      type: object
+      additionalProperties: false
+      required: [limit]
+      properties:
+        limit: {$ref: "#/components/schemas/ResourceRequest"}
+    CreateExposureRequest:
+      type: object
+      additionalProperties: false
+      required: [application_id, environment_id, type, protocol, service_port]
+      properties:
+        application_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        type: {type: string, enum: [cluster, private, public]}
+        protocol: {type: string, enum: [http, https, tcp]}
+        service_port: {type: integer, minimum: 1, maximum: 65535}
+        fqdn: {type: string, format: hostname, description: Public responses return this domain and never node or Pod IPs}
+    CreateApplicationVolumeRequest:
+      type: object
+      additionalProperties: false
+      required: [application_id, environment_id, name, capacity_bytes, access_mode, mount_path]
+      properties:
+        application_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        name: {type: string}
+        type: {type: string, enum: [dynamic, existing], default: dynamic}
+        capacity_bytes: {type: integer, format: int64, minimum: 1}
+        access_mode: {type: string, enum: [RWO, RWX]}
+        mount_path: {type: string}
+        storage_profile_id: {type: string, format: uuid}
+        existing_claim: {type: string}
+        retention_policy: {type: string, enum: [retain, delete], default: retain}
+    CreateStorageProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [cluster_id, name, display_name, storage_class, access_modes]
+      properties:
+        cluster_id: {type: string, format: uuid, writeOnly: true}
+        name: {type: string, minLength: 1, maxLength: 120}
+        display_name: {type: string, minLength: 1, maxLength: 200}
+        storage_class: {type: string, minLength: 1, maxLength: 253}
+        access_modes: {type: array, minItems: 1, uniqueItems: true, items: {type: string, enum: [RWO, RWX]}}
+        allow_expansion: {type: boolean, default: false}

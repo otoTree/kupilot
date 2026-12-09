@@ -1,0 +1,45 @@
+issuer: http://127.0.0.1:18081/dex
+storage:
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
+web:
+  http: 0.0.0.0:8080
+  allowedOrigins:
+    - http://127.0.0.1:15173
+    - http://127.0.0.1:15174
+oauth2:
+  skipApprovalScreen: true
+enablePasswordDB: true
+staticPasswords:
+  - email: dev@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 开发管理员
+    userID: dev-user
+  - email: requester@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 生产申请人
+    userID: e2e-ops-requester
+  - email: verifier@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 测试验证人
+    userID: e2e-test-verifier
+  - email: approver@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 生产审批人
+    userID: e2e-production-approver
+  - email: executor@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 独立执行人
+    userID: e2e-ops-executor
+  - email: developer@kupilot.local
+    hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+    username: 开发只读
+    userID: e2e-developer-viewer
+staticClients:
+  - id: kupilot-web
+    name: KubePilot Web
+    public: true
+    redirectURIs:
+      - http://127.0.0.1:15173/callback
+      - http://127.0.0.1:15174/callback

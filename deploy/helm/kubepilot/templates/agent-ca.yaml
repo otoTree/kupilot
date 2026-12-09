@@ -1,0 +1,15 @@
+{{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.agentCA.secretName }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.agentCA.secretName }}
+type: Opaque
+data:
+  {{- if $existing }}
+  ca.crt: {{ index $existing.data "ca.crt" }}
+  ca.key: {{ index $existing.data "ca.key" }}
+  {{- else }}
+  {{- $ca := genCA "KubePilot Agent Client CA" 3650 }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  ca.key: {{ $ca.Key | b64enc }}
+  {{- end }}

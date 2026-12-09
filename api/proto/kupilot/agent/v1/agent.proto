@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package kupilot.agent.v1;
+
+option go_package = "github.com/kubepilot/kubepilot/gen/go/kupilot/agent/v1;agentv1";
+
+import "google/protobuf/timestamp.proto";
+
+service AgentHubService {
+  rpc Connect(stream ConnectRequest) returns (stream ConnectResponse);
+  rpc RotateCertificate(RotateCertificateRequest) returns (RotateCertificateResponse);
+}
+
+message ConnectRequest {
+  string message_id = 1;
+  string cluster_id = 2;
+  string agent_id = 3;
+  int64 sequence = 4;
+  google.protobuf.Timestamp sent_at = 5;
+  oneof payload {
+    Hello hello = 10;
+    Heartbeat heartbeat = 11;
+    ResourceBatch resource_batch = 12;
+    CommandReceipt command_receipt = 13;
+  }
+}
+
+message ConnectResponse {
+  string message_id = 1;
+  int64 acknowledged_sequence = 2;
+  google.protobuf.Timestamp sent_at = 3;
+  oneof payload {
+    Welcome welcome = 10;
+    HeartbeatAck heartbeat_ack = 11;
+    ProtocolError error = 12;
+    AgentCommand command = 13;
+    ResyncRequest resync = 14;
+  }
+}
+
+message Hello {
+  string protocol_version = 1;
+  string agent_version = 2;
+}
+
+message Welcome {
+  string protocol_version = 1;
+  int32 heartbeat_interval_seconds = 2;
+}
+
+message Heartbeat {
+  string agent_version = 1;
+  string kubernetes_version = 2;
+  int64 uptime_seconds = 3;
+}
+
+message HeartbeatAck {
+  string status = 1;
+}
+
+message ProtocolError {
+  string code = 1;
+  string message = 2;
+}
+
+message Capability {
+  string name = 1;
+  string version = 2;
+  map<string, string> attributes = 3;
+}
+
+message ResourceSummary {
+  string api_version = 1;
+  string kind = 2;
+  string namespace = 3;
+  string name = 4;
+  string uid = 5;
+  string resource_version = 6;
+  bytes summary_json = 7;
+  bool deleted = 8;
+}
+
+message ResourceBatch {
+  bool full_snapshot = 1;
+  string snapshot_id = 2;
+  repeated ResourceSummary resources = 3;
+  repeated Capability capabilities = 4;
+}
+
+message AgentCommand {
+  string command_id = 1;
+  string type = 2;
+  string namespace = 3;
+  bytes payload_json = 4;
+  int64 resource_version = 5;
+  google.protobuf.Timestamp deadline = 6;
+}
+
+message CommandReceipt {
+  string command_id = 1;
+  string status = 2;
+  bytes result_json = 3;
+  ProtocolError error = 4;
+}
+
+message ResyncRequest {
+  string reason = 1;
+  int64 after_sequence = 2;
+}
+
+message RotateCertificateRequest {
+  string request_id = 1;
+  bytes csr_pem = 2;
+}
+
+message RotateCertificateResponse {
+  bytes certificate_pem = 1;
+  bytes client_ca_certificate_pem = 2;
+  string serial_hex = 3;
+  string fingerprint_sha256 = 4;
+  string public_key_fingerprint = 5;
+  google.protobuf.Timestamp not_before = 6;
+  google.protobuf.Timestamp not_after = 7;
+}

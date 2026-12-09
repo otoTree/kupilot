@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kupilot-web-runtime
+data:
+  runtime-config.js: |
+    window.__KUPILOT_CONFIG__ = {{ dict "apiBaseURL" .Values.web.runtime.apiBaseURL "authMode" .Values.web.runtime.authMode "oidcIssuer" .Values.web.runtime.oidcIssuer "oidcClientID" .Values.web.runtime.oidcClientID | toJson }};

@@ -1,0 +1,74 @@
+# Copy this file outside the repository, replace every CHANGE_ME value, and
+# protect it with chmod 0600 before running install.sh.
+global:
+  runtimeMode: production
+  imagePullPolicy: IfNotPresent
+
+api:
+  authMode: oidc
+  oidcIssuer: "https://id.example.com/realms/CHANGE_ME"
+  oidcClientID: "kubepilot-web"
+  corsAllowedOrigin: "https://console.example.com"
+  managedDomainSuffix: "apps.example.com"
+  service:
+    type: ClusterIP
+    port: 8080
+    nodePort: null
+  aliDNS:
+    endpoint: "https://alidns.aliyuncs.com/"
+    zone: "example.com"
+
+web:
+  runtime:
+    apiBaseURL: "/api/v1"
+    authMode: oidc
+    oidcIssuer: "https://id.example.com/realms/CHANGE_ME"
+    oidcClientID: "kubepilot-web"
+  service:
+    type: NodePort
+    port: 8080
+    nodePort: 30173
+
+agentHub:
+  insecureDev: false
+  tlsSecretName: kupilot-agent-hub-tls
+  tlsDNSNames:
+    - "hub.example.com"
+  service:
+    type: NodePort
+    port: 8443
+    nodePort: 30443
+
+scheduler:
+  dnsMode: alidns
+  gatewayTarget: "gateway.example.com"
+
+runtimeSecret:
+  create: true
+  aliDNSAccessKeyID: "CHANGE_ME"
+  aliDNSAccessKeySecret: "CHANGE_ME"
+
+standalone:
+  postgres:
+    password: "CHANGE_ME_USE_A_RANDOM_32_CHAR_VALUE"
+  redis:
+    password: "CHANGE_ME_USE_A_DIFFERENT_RANDOM_32_CHAR_VALUE"
+  minio:
+    rootUser: "kubepilot"
+    rootPassword: "CHANGE_ME_USE_A_THIRD_RANDOM_32_CHAR_VALUE"
+  dex:
+    enabled: false
+
+# Obtain the exact OIDC `sub` claim for the first administrator from the IdP.
+# The Migrator maps only the immutable seed administrator and is safe to rerun.
+bootstrapAdmin:
+  enabled: true
+  oidcSubject: "CHANGE_ME_EXACT_OIDC_SUB_CLAIM"
+  email: "admin@example.com"
+  displayName: "KubePilot Final Validator"
+
+# For automated RKE2 provisioning, copy the same pinned artifact to this path
+# on every managed host and replace both values with the verified release data.
+provisioner:
+  rke2ArtifactPath: "/var/lib/kupilot/artifacts/rke2.linux-amd64.tar.gz"
+  rke2ArtifactSHA256: "CHANGE_ME_64_HEX_SHA256"

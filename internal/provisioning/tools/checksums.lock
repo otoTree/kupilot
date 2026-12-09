@@ -1,0 +1,4 @@
+install-k3s d10606ffb310c595f7aef787315e067e733cfac4824fd504f174f25dcdbb9f64 tools/install-k3s.sh
+install-rke2 fda81a5223f8f8c618c7da7c85d3cde2f59fbef99c4debc9eb3bad2ae98d8d30 tools/install-rke2.sh
+verify-k3s dee86f5d13db4aa24270203f26365097363cca4dcab45aa1e951133355d42250 tools/verify-k3s.sh
+verify-rke2 34c72c1676077b1657bfb21370b3799d9f120cf6c733e37a21f8a7f192783623 tools/verify-rke2.sh

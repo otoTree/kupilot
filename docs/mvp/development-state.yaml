@@ -1,0 +1,644 @@
+schema_version: 1
+plan_version: v1.0
+updated_at: "2026-12-09T20:43:19+08:00"
+project: KubePilot
+target_state: release_candidate_awaiting_external_validation
+current_state: release_candidate_awaiting_external_validation
+active_work_package: WP-12
+next_work_package: external_validation
+
+constraints:
+  local_virtual_machines: forbidden
+  local_kubernetes: kind-kupilot-dev
+  compose_project: kupilot-dev
+  protected_compose_project: kinelyx-infra
+  network_proxy: http://127.0.0.1:7897
+  localhost_no_proxy: 127.0.0.1,localhost,::1
+  production_simulators: forbidden
+
+baseline_commands:
+  - make doctor
+  - go test ./...
+  - go test -tags=integration ./tests/integration/...
+  - pnpm --dir apps/web test -- --run
+  - pnpm --dir apps/web build
+  - pnpm --dir apps/web test:e2e
+  - buf lint
+  - helm lint deploy/helm/kubepilot
+  - scripts/dev/e2e-kind.sh
+  - make test-backup-restore
+
+protected_assets:
+  kinelyx_infra:
+    postgres_container_id: d25557271238
+    redis_container_id: 3501c9c40abd
+    minio_container_id: 2a1c01220e82
+    required_state: running_healthy_unchanged
+
+work_packages:
+  WP-00:
+    title: 可信工程基线
+    status: local_validated
+    dependencies: []
+    evidence:
+      - Compose ports, Network and Volumes are isolated under kupilot-dev
+      - versioned migrations with checksum validation
+      - project-owned API and Vite PID management
+      - doctor recognizes project-owned ports and rejects unknown owners
+    next_action: none
+
+  WP-01:
+    title: 身份、租户、权限和长任务
+    status: local_validated
+    dependencies: [WP-00]
+    evidence:
+      - OIDC issuer, audience and expiry tests
+      - tenant isolation and scoped RBAC integration tests
+      - Redis authz_version cache invalidation
+      - idempotency, ETag, Audit, Outbox, Operation and SSE tests
+    remaining_scope:
+      - production IdP validation
+      - full multi-identity browser security matrix
+    next_action: defer remaining security coverage to WP-12
+
+  WP-02:
+    title: 安装和运行底座
+    status: local_validated
+    dependencies: [WP-00]
+    evidence:
+      - API, Web, Hub, Worker, Scheduler, Provisioner and Migrator images
+      - Helm kubernetes and standalone templates
+      - kind first install and repeated Helm upgrade
+      - PostgreSQL backup and temporary database restore verification
+    remaining_scope:
+      - complete offline bundle
+      - N-to-N-plus-1 upgrade and migration interruption
+      - image-level complete SBOM
+      - Ubuntu standalone external validation
+    next_action: defer release engineering remainder to WP-12
+
+  WP-03:
+    title: 运营与企业域事实模型
+    status: local_validated
+    dependencies: [WP-01]
+    evidence:
+      - Host, CredentialProfile, Cluster and ProvisioningTask APIs
+      - Artifact, Release, Approval, Exposure and ApplicationVolume APIs
+      - OpenAPI operation coverage and PostgreSQL vertical integration test
+      - enterprise delivery Web workspace
+    remaining_scope:
+      - real execution is owned by WP-04 through WP-11
+    next_action: none
+
+  WP-04:
+    title: Agent 身份与持久连接
+    status: local_validated
+    dependencies: [WP-00, WP-01, WP-02, WP-03]
+    completed_scope:
+      - Proto hello, heartbeat, resource batch, command receipt and resync
+      - in-memory message_id and sequence deduplication
+      - standalone one-time token manager unit test
+      - local mTLS and kind Hub deployment
+      - registration token issue, list and revoke REST APIs
+      - SHA-256 token persistence with plaintext returned only once
+      - atomic one-time exchange and idempotent bootstrap session replay
+      - expired, revoked and concurrent competing exchange rejection
+      - registration security events and kind HTTP E2E with isolated cleanup
+      - internal Agent CA bootstrap-session certificate issuance with CSR proof of possession
+      - mTLS-authenticated certificate rotation with durable lost-response replay
+      - certificate serial, supersession, expiry and revocation enforcement at the Hub boundary
+      - Agent-side pending rotation state and atomic identity-generation switch
+      - kind real Agent registration, rotation, heartbeat and immediate revocation rejection E2E
+      - PostgreSQL-backed connection lease, heartbeat, message_id and sequence state
+      - gap detection without cursor advancement and durable duplicate rejection
+      - Agent reconnect backoff with Hello sequence recovery after Hub restart
+      - operator Agent connection API and Web status projection
+      - durable allowlisted command queue with delivery leases and expiry
+      - Agent local command_id ledger with deterministic replay after restart
+      - atomic receipt, sequence, Operation and Outbox terminal persistence
+      - operator command API and Web diagnostic command status
+    evidence:
+      - migrations 00011 through 00015 applied and replay-safe
+      - concurrent PostgreSQL integration test proves one winner for competing exchanges
+      - idempotency storage and list APIs contain no plaintext token
+      - make test-e2e-agent-registration passes against the running kind API
+      - PostgreSQL and real gRPC TLS integration tests prove rotation replay and revoked/superseded rejection
+      - make test-e2e-agent-mtls passes with two distinct server/client CA trust domains
+      - kind Hub restart E2E proves Agent reconnect resumes from the durable acknowledged sequence
+      - PostgreSQL integration proves message_id replay, sequence gap and old-connection close safety
+      - PostgreSQL integration proves command lease redelivery, success, failure, expiry and receipt deduplication
+      - kind Hub restart between command execution and receipt proves delivery_attempts greater than one with execution_count exactly one
+      - API, Hub and Cluster Agent linux/amd64 images build and start successfully
+      - backup and restore verification passes at schema version 16
+      - kinelyx-infra container IDs, health, Network and Volumes remained unchanged
+    next_action: none
+
+  WP-05:
+    title: Agent Kubernetes 资源同步
+    status: local_validated
+    dependencies: [WP-04]
+    completed_scope:
+      - client-go v0.32.4 shared informers for Deployment, StatefulSet, Pod, Service, PVC and Event
+      - deterministic initial full ResourceBatch with content-derived snapshot ID
+      - strict allowlisted summaries; Pod Secret references retain names and keys but never values
+      - Event summaries exclude free-form message text
+      - minimum read-only ClusterRole, ServiceAccount and ClusterRoleBinding with no Secret access
+      - PostgreSQL-backed atomic ResourceBatch, message sequence and full snapshot replacement
+      - Hub restart reconnect sends a fresh full snapshot without weakening command delivery semantics
+    evidence:
+      - migrations 00016 through 00018 applied and backup restore verification passes at schema version 18
+      - collector unit test covers all six kinds and proves Secret data, token and kubeconfig bytes are absent
+      - PostgreSQL integration proves replay idempotency, sensitive-field rejection and atomic full replacement
+      - scripts/dev/e2e-agent-mtls.sh passes against the real kind API and mTLS Hub
+      - kind RBAC check returns yes for deployments and no for secrets
+      - Hub restart, Agent reconnect, command redelivery and certificate revocation remain passing
+      - Hub and Cluster Agent linux/amd64 images build and execute their startup path successfully
+      - informer Deployment creation and deletion produce an incremental batch and a persisted tombstone in kind
+      - diagnostic Agent commands reject non-empty Namespace at API and local Agent ledger boundaries
+      - sequence gap response causes Agent to send and Hub to persist a new full resync snapshot
+      - Agent resync recovery continues heartbeat and command delivery after cursor repair
+      - Hub TCP readiness/liveness probes remove the gRPC startup race in kind rollout
+      - operator resource summary API supports kind, namespace and tombstone filtering
+      - Web platform workspace renders allowlisted cluster resource summaries
+      - Go, go vet, frontend, Buf, Helm and both installer dry-run gates pass
+      - kinelyx-infra container IDs and healthy state remained unchanged
+      - full six-kind create/update/delete lifecycle, API projection and gap resync pass in kind
+    remaining_scope:
+      - real Kubernetes versions beyond kind 1.32 and external cluster validation
+    next_action: none
+
+  WP-06:
+    title: 主机连接与 Secret 后端
+    status: local_validated
+    dependencies: [WP-03]
+    completed_scope:
+      - provider interfaces and FakeSSH contract
+      - database stores secret references only
+      - strict k8s:// and vault:// reference parser with path traversal rejection
+      - Kubernetes Secret key-only backend using client-go
+      - Vault KV v2 HTTP backend with token header, bounded response and no token in errors
+      - unit tests for Kubernetes fake client, Vault contract and unsafe references
+      - backend selector and credential resolver for password, private_key and platform_key references
+      - FakeSSH preflight covers credential resolution, host key pinning and ProxyJump references without recording secret bytes
+      - RealSSHRunner supports password, private_key, platform_key, ProxyJump and bounded command output
+      - HostKeyStore supports first-seen pinning and fingerprint-change rejection
+      - ProvisioningStep claim/attempt is transactionally unique for nullable HostID and rejects concurrent running claims
+      - TaskRunner retries failed steps, skips succeeded steps on replay, persists only bounded sanitized results and honors cancellation
+      - Task and Operation terminal states are synchronized with durable running/succeeded/cancelled operation events
+    evidence:
+      - Kubernetes fake client and Vault httptest contract tests pass
+      - unsafe references, path traversal, missing keys and unsupported credential types are rejected
+      - FakeSSH credential/ProxyJump/Host Key contract tests pass without secret bytes in runner state
+      - embedded SSH server test passes direct password, private key, platform key, ProxyJump, first pin and changed-key rejection
+      - PostgreSQL HostKeyStore integration persists first pin, is idempotent, blocks changes and advances Host resource version once
+      - Provisioning SSHExecutor integration maps Host/Credential/Bastion facts to references without loading Secret bytes
+      - PostgreSQL integration proves retry attempt increments, direct completion redaction, completed-step replay, cancellation precedence and cancelled-task claim rejection
+      - Go, integration, frontend, Buf, Helm, backup/restore and doctor gates remain passing
+      - kinelyx-infra container IDs, health, Network and Volumes remained unchanged before/after the batch
+    remaining_scope:
+      - real Ubuntu SSH/ProxyJump validation and Vault production account validation
+    next_action: none
+
+  WP-07:
+    title: 集群 Provisioner 与 RKE2
+    status: implemented_awaiting_external_validation
+    dependencies: [WP-04, WP-06]
+    completed_scope:
+      - deterministic Linux/amd64 host preflight parser and requirements for kernel, CPU, memory, swap, disk, clock and RKE2 ports
+      - isolation policy allows only fixed preflight/install/verify commands and bounded non-secret KUPILOT environment values
+      - stable secret-free RKE2/k3s plan generation with server-first ordering and fixed playbook versions
+      - PostgreSQL execution-context lookup scoped through the task Operation tenant
+      - ClusterProvisioner runs the generated plan through ProvisioningStep retry/cancel/idempotency semantics
+      - simulated complete plan replay skips every previously succeeded remote command
+      - PostgreSQL Worker lease owner, expiry and generation fencing
+      - stale Worker Step completion and Task terminal updates are rejected after lease replacement or expiry
+      - expired running steps are converted to retryable failures with a durable lease-expired error code
+      - ClusterProvisioner heartbeat renews short leases and releases them after success, failure or cancellation
+      - embedded RKE2/k3s server, agent and verify playbooks are checksum-locked and revalidated before execution
+      - PlaybookExecutor expands only verified logical commands and keeps preflight/installation policy boundaries separate
+      - packaged server playbook contract proves idempotent execution through a fake installer
+      - lease-fenced Provisioner outcomes update Cluster, Host and cluster-host status with durable Outbox evidence
+      - Task and Operation terminal state is deferred until host actions and Agent handoff both finish
+      - successful provisioning moves Cluster to awaiting_agent; authenticated Agent connection moves it to ready
+      - one-time Agent registration handoff is idempotent, exchanges successfully and revokes the token on staging failure
+      - cmd/provisioner runs a PostgreSQL polling worker instead of a health-only placeholder
+      - queue preserves the original tenant and actor RBAC context and skips active leases and terminal failures
+      - runtime wires Kubernetes/Vault Secret resolution, RealSSHRunner, PostgreSQL HostKeyStore, PlaybookExecutor and ClusterProvisioner
+      - Agent registration token is staged through bounded SSH stdin to a mode-0600 atomic remote file, never command arguments or environment
+      - Helm assigns a dedicated Provisioner ServiceAccount with namespace-only Secret read access
+      - checksum-locked RKE2 and k3s install/verify helpers are embedded in the Provisioner image
+      - verified helpers are transferred through bounded SSH stdin, re-hashed remotely and atomically renamed before each playbook step
+      - offline RKE2 tarball and k3s binary paths and SHA-256 values are explicit Provisioner configuration with empty fail-safe defaults
+      - SSH command environments use deterministic shell quoting instead of relying on non-portable sshd AcceptEnv configuration
+    evidence:
+      - unit tests reject incomplete/duplicate preflight output, unsupported kernel/resources, arbitrary shell and secret environment keys
+      - PostgreSQL integration persists three successful server plan steps and proves a completed plan replay executes zero commands
+      - migration 00019 and backup/restore pass at schema version 19
+      - migration 00020 and backup/restore pass at schema version 20
+      - PostgreSQL integration proves lease contention, generation fencing, expired-step recovery and stale renewal rejection
+      - short-TTL simulated ClusterProvisioner run proves heartbeat renewal and lease release
+      - shell syntax checks and six playbook SHA-256 values match playbooks/checksums.lock
+      - tampered or incomplete checksum bundles are rejected by unit tests
+      - PostgreSQL integration proves success, host-action failure and Agent-handoff failure cannot produce divergent false-success states
+      - simulated handoff token exchanges into a Bootstrap Session and completed-task replay issues no duplicate token
+      - Agent connection integration proves awaiting_agent transitions to ready with a fixed Agent identity
+      - Worker unit tests prove polling error recovery, competing lease handling and context shutdown
+      - PostgreSQL queue integration proves original actor projection, active-lease exclusion and released-task recovery
+      - embedded SSH server proves bounded stdin execution without reflecting the token in output
+      - kind rollout runs the real Provisioner image with readiness true, zero restarts and namespace-scoped Secret RBAC
+      - tool contract tests install a fake pinned k3s binary and RKE2 tarball under an isolated root with a fake systemctl
+      - bad artifact checksum is rejected before filesystem or systemctl mutation, and Agent join credentials never appear in output
+      - tool bundle tests reject tampering and prove stage-before-playbook ordering, deterministic commands and remote SHA-256 verification
+      - final kind Provisioner image is Ready with zero restarts; artifact variables are absent unless explicitly configured
+      - Go, go vet, integration, frontend, Buf, Helm, installer dry-run and doctor gates pass
+      - kinelyx-infra container IDs, health, Network and Volumes remained unchanged
+    remaining_scope:
+      - real Ubuntu/RKE2 three-node validation
+    external_validation:
+      - Ubuntu 24.04 amd64 SSH and systemd execution
+      - three-node RKE2 installation, join, restart and node-failure behavior
+    next_action: wait for user-operated Ubuntu/RKE2 validation; continue WP-09 locally
+
+  WP-08:
+    title: 测试环境发布引擎
+    status: local_validated
+    dependencies: [WP-05]
+    completed_scope:
+      - Artifact and Release fact data and state transitions
+      - immutable digest validation and release snapshot records
+      - tenant-scoped PlacementTarget facts with logical region/capability/capacity projection
+      - tenant APIs omit physical cluster IDs while operator APIs retain the environment-to-cluster mapping
+      - environment QuotaPolicy create/update with idempotency, ETag version fencing, Audit and Outbox
+      - atomic PlacementReservation creation inside release execution with tenant and target capacity checks
+      - expired reservations are excluded before allocation and concurrent executions are serialized per tenant
+      - Release, Reservation, Audit and Outbox are committed in one PostgreSQL transaction
+      - enterprise Web shows eligible targets, remaining logical capacity and quota usage
+      - cmd/worker is a real PostgreSQL release dispatcher rather than a health-only placeholder
+      - Release Worker uses owner, expiry and generation-fenced leases with crash retry after expiry
+      - Worker creates one durable apply_release.v1 Agent command and Operation from the immutable release snapshot
+      - Agent ledger validates release namespace, immutable digest, resources and snapshot checksum before invoking an injected executor
+      - Agent ledger persists deterministic success/failure receipts and never executes a replayed command twice after restart
+      - successful apply receipts atomically commit Reservations and move Releases to observing
+      - failed apply receipts atomically release Reservations, restore capacity and move Releases to failed with a stable failure code
+      - Cluster Agent applies Deployment and StatefulSet workloads through Kubernetes Server-Side Apply
+      - release images are required to use repository@sha256 immutable references at both API and Agent execution boundaries
+      - generated workloads run as fixed non-root UID/GID 65532, disable service-account token mounting, drop capabilities and forbid privilege escalation
+      - managed application namespaces require kupilot.io/managed=true and receive an explicit namespace-only Role/RoleBinding
+      - Cluster Agent can read Namespace metadata but has no cluster-wide workload write permission and cannot write kupilot-system
+      - apply execution waits for Deployment Available or StatefulSet Ready before returning a successful command receipt
+      - managed Deployment, StatefulSet and Pod summaries carry allowlisted Release and Application identity for durable correlation
+      - tenant release observation API projects workload, Pod and Event state without cluster ID, namespace, node, Pod IP or free-form Event messages
+      - observation derives desired/ready replicas, ready Pod count and bounded container restart metrics from persisted Agent summaries
+      - readiness failure deletes only an object created by the current apply, using an independent cleanup timeout and UID precondition
+      - pre-existing workload updates are never deleted by create-time compensation
+      - tenant release log requests resolve cluster, namespace and Agent only inside the control-plane transaction
+      - get_release_logs.v1 is an allowlisted, durable, idempotent Agent command with bounded line, time-window and byte limits
+      - Agent selects only Pods carrying the requested Release label and fixes the container to application
+      - sensitive log lines, Bearer credentials, private-key markers and oversized lines are redacted or truncated before receipt persistence
+      - pods/log permission exists only in the per-application namespace Role and is denied in kupilot-system
+      - enterprise Web renders Release readiness, Pod/restart metrics, Event reasons, log request state and bounded output
+      - enterprise operators can submit and execute the current Release from the delivery workspace while developer viewers remain read-only
+    evidence:
+      - migrations 00021 and 00022 applied, replay-safe and backup/restore passes at schema version 22
+      - PostgreSQL concurrent execution test proves exactly one winner when two releases exceed remaining quota and target capacity
+      - stale quota resource version is rejected and incompatible capabilities are filtered
+      - tenant placement JSON has no cluster_id while operator storage preserves the physical mapping
+      - successful execution binds one Reservation and emits exactly one release.execute Audit and Outbox event
+      - after reservation the impossible second request is no longer advertised as eligible
+      - OpenAPI contains operator and tenant placement/quota contracts with idempotency and optimistic concurrency
+      - Playwright renders eligible-placement and environment-quota states from the rebuilt kind Web image
+      - Go, go vet, PostgreSQL integration, frontend, Buf, Helm, installer dry-run, backup/restore and kind smoke gates pass
+      - all kind Deployments are Available with zero restarts
+      - kinelyx-infra container IDs, health, Network and Volumes remained unchanged
+      - migration 00023 and backup/restore pass at schema version 23
+      - PostgreSQL integration proves expired Worker lease replacement and rejects the stale generation
+      - the replacement Worker creates exactly one deliverable apply_release command with a bounded namespace and immutable payload
+      - duplicate failed receipts do not repeat compensation; released capacity immediately becomes eligible again
+      - successful receipt changes Release to observing and Reservation to committed in the same transaction
+      - Agent ledger fake executor is called once across durable ledger restart and receipt replay
+      - real kind Worker logs the release polling runtime, is Ready with zero restarts and receives only its scoped database/runtime settings
+      - Kubernetes fake-client tests prove SSA ApplyPatchType, readiness waiting, immutable image validation and hardened pod security context
+      - kind mTLS E2E creates a real managed namespace, executes Release through Worker and Agent, and reaches a Ready Deployment Pod
+      - kind E2E proves Release observing, Reservation committed, one apply command and execution_count exactly one after command recovery
+      - Kubernetes authorization checks prove managed-namespace patch is allowed while kupilot-system patch and cluster-wide Secret list are denied
+      - immutable pause manifest digest is registered locally and consumed with imagePullPolicy Never, so the E2E does not rely on a mutable tag or registry pull
+      - Go, go vet, PostgreSQL integration, frontend unit/build/Playwright, Buf, Helm template/lint, both installer dry-runs, schema-23 backup/restore and kind smoke all pass
+      - all six kind Deployments are Available with zero restarts after the full gate
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - PostgreSQL integration correlates one Release while excluding another Release in the same namespace and rejects cross-tenant observation
+      - projection integration injects Pod IP, Event message and unknown fields and proves none are returned to the tenant API
+      - real kind E2E waits for workload and Pod observations after SSA and asserts the response omits physical infrastructure fields
+      - Agent compensation unit test proves a newly-created unready Deployment is deleted once with its exact UID precondition
+      - namespace Role permits compensation delete only in the explicitly managed application namespace
+      - log redaction and command-ledger tests prove sensitive lines are removed and replay does not execute Kubernetes log reads twice
+      - PostgreSQL integration proves log request idempotency, internal routing, terminal Operation state and tenant-safe response projection
+      - real kind E2E proves one get_release_logs.v1 execution, application-container result and namespace-scoped pods/log denial
+      - Headless Playwright renders release observation, refresh and log controls without runtime errors
+    deferred_scope:
+      - RWO multi-replica execution-time rejection once ApplicationVolume binding is available
+    next_action: none; RWO execution-time validation is owned by WP-11 with VolumeBinding facts
+
+  WP-09:
+    title: 生产治理闭环
+    status: local_validated
+    dependencies: [WP-08]
+    completed_scope:
+      - basic Approval decision API
+      - self-approval and requester self-execution blocks
+      - rollback creates a new Release
+      - schema 24 release windows, governance checksum, tenant-scoped test evidence and approval revocation facts
+      - latest-verification semantics require the newest checksum-bound result to pass before production submission and execution
+      - release-window changes revoke pending and approved decisions and return approved releases to draft
+      - requester, tester, approver and executor separation proven through four distinct PostgreSQL identities
+      - role-aware Web controls for release windows, test verification and production approval
+      - schema 25 paused-from state, transactional Worker-generation fencing and queued/leased Agent command cancellation
+      - late Agent receipts advance durable sequence but cannot resurrect a cancelled command or paused Release
+      - resume requeues interrupted deployments with a new command ID while paused observations return directly to observing
+      - completion verifies committed execution and Ready workload facts before atomically marking the Release succeeded
+      - immutable tenant-scoped ReleaseReport with canonical SHA-256 verification and a database trigger that rejects updates
+      - ReleaseReport allowlist removes physical cluster, namespace, UID, resource version, Pod IP and free-form Event fields
+      - enterprise Web pause, resume, complete and checksum-verified report controls
+      - real kind Agent E2E proves apply, observation pause/resume, report generation, report read and database immutability
+      - executable rollback selects the nearest prior succeeded revision with a checksum-valid immutable report instead of copying the failing revision
+      - rollback records immutable source and target Release IDs and transactionally replaces the active Reservation
+      - failed rollback apply restores the previous Release status and committed allocation; retry creates another new Release without rewriting history
+      - successful rollback uses the normal Worker and Agent apply path, converges observations, emits a separate report and closes the rollback source chain
+      - successful normal replacement releases older committed Reservations so tenant capacity does not accumulate across revisions
+      - enterprise Web exposes rollback only to release operators while REST responses project source and target Release facts
+      - test-verifier and production-approver receive only the additional Environment read permission required to render their governance workspace
+      - role-aware Web data loading skips Artifact, Exposure and Volume APIs unavailable to tester, approver and developer identities
+      - isolated Dex Authorization Code plus PKCE Headless matrix covers requester, tester, approver, independent executor and developer-read-only identities
+    evidence:
+      - migrations 00024 through 00027 applied, replay-safe and backup/restore passes at schema version 27
+      - PostgreSQL integration rejects submission without a window/current pass, requester self-execution and execution with revoked approval
+      - PostgreSQL integration proves a leased command is cancelled, a late success receipt is fenced, and resume creates a distinct command
+      - report checksum remains valid after PostgreSQL jsonb normalization and direct report UPDATE fails with release reports are immutable
+      - tenant report projection excludes internal namespace, cluster ID, UID and resource_version from an intentionally contaminated Agent result
+      - real kind mTLS E2E completes a Deployment, pauses/resumes observation, generates a report and rejects direct SQL mutation
+      - Go, go vet, PostgreSQL integration, Web unit/build/Playwright, Buf, Helm, both installer dry-runs and kind smoke gates pass
+      - all kind Deployments are Ready with zero restarts after Helm revision 66
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - PostgreSQL rollback test proves failure restoration, retry success, one active committed allocation and unchanged target report checksum
+      - real kind Agent E2E proves a newer release can be rolled back through SSA to the prior successful snapshot and independently reported
+      - OIDC Headless proves window-change revocation, stale approval rejection, self-approval rejection, requester self-execution rejection, developer mutation denial and independent approval/execution
+      - expired approval is rejected by the PostgreSQL four-identity governance integration test
+      - standard Playwright and isolated OIDC Playwright suites pass independently without port or fixture overlap
+      - all kind Deployments are Ready with zero restarts after Helm revision 72
+    remaining_scope: []
+    next_action: none
+
+  WP-10:
+    title: 域名、TLS 与 Gateway
+    status: implemented_awaiting_external_validation
+    dependencies: [WP-08]
+    completed_scope:
+      - Exposure and DomainBinding facts
+      - FakeDNS provider contract
+      - schema 28 persists Exposure command, Operation, failure, object identity, diagnostics and resource-version state
+      - public HTTP and HTTPS publishing requires a committed Release on a ready Cluster with a connected Agent
+      - publishing creates one tenant-scoped Operation and one durable apply_exposure.v1 Agent command
+      - Cluster Agent validates the bounded logical payload and applies Service plus Gateway API HTTPRoute with Server-Side Apply
+      - HTTPRoute and Service writes are restricted to the explicitly managed application Namespace
+      - successful Agent receipt advances Gateway and Backend independently while DNS and TLS remain pending
+      - tenant REST and Web projections expose FQDN and independent status dimensions without Cluster, Namespace, node or Pod IP
+      - FakeDNS CNAME upsert and lookup reconciliation contract advances DNS independently from TLS
+      - enterprise Web publishes a newly created public Exposure and polls the independent DNS, TLS, Gateway and Backend states
+      - schema 29 distinguishes managed and custom domains and persists ownership, challenge-record and verification state
+      - omitted FQDN allocates a collision-resistant subdomain under the configured platform suffix and marks ownership verified
+      - custom FQDN returns a bounded TXT challenge while PostgreSQL stores only its SHA-256 digest
+      - domain verification performs an exact DNS Provider TXT lookup; missing or wrong records cannot advance ownership
+      - unverified custom domains are blocked before any Operation or Agent command is created
+      - Web supports automatic platform domains and renders custom TXT instructions plus verify-and-publish action
+      - schema 30 persists Certificate object identity and the last condition reconciliation timestamp
+      - HTTPS apply creates a cert-manager Certificate bound to the managed FQDN and a fixed kupilot-dns01 ClusterIssuer reference
+      - Agent observes HTTPRoute Accepted, ResolvedRefs and Programmed plus Certificate Ready without reading TLS Secret data
+      - controller condition reasons are length and character allowlisted before entering Agent receipts or tenant diagnostics
+      - pending Gateway, Backend and TLS conditions keep the Exposure reconciling and can be requeued idempotently
+      - DNS readiness activates an Exposure only after Gateway, Backend and TLS are independently ready
+      - Web shows independent controller diagnostics and permits a bounded Gateway/TLS resynchronization
+      - production AliDNS RPC Provider implements zone-bounded exact lookup, signed create/update/delete and bounded response handling
+      - AliDNS HMAC-SHA1 request signing uses deterministic RFC3986 canonicalization and never transmits or reports the access-key secret
+      - managed-zone writes route to AliDNS while custom-domain TXT ownership checks route to the public DNS resolver
+      - Helm and environment configuration keep AliDNS credentials in the runtime Secret and reject partially configured production credentials
+      - Web replaces raw diagnostic JSON with separate DNS, TLS, Gateway and Backend status/reason cards
+      - schema 31 adds generation-fenced DNS Worker leases, attempts and retry scheduling
+      - Scheduler is a real polling DNS reconciliation Worker rather than a health-only placeholder
+      - concurrent Scheduler instances use FOR UPDATE SKIP LOCKED plus owner, generation and expiry fencing
+      - failed provider writes clear the lease, persist bounded diagnostics and use delayed retry without killing the process
+      - successful CNAME upsert and exact lookup atomically advance DomainBinding and Exposure to active with Outbox evidence
+    remaining_scope:
+      - real AliDNS account and public resolver validation
+    evidence:
+      - migration 00028 is applied, replay-safe and backup/restore passes at schema version 28
+      - Go unit tests prove Exposure payload validation, Kubernetes SSA and durable ledger replay execute once
+      - PostgreSQL integration proves publish Operation/command creation, receipt outcome, tenant-safe projection and FakeDNS CNAME contract
+      - real kind mTLS Agent E2E creates the managed Service and HTTPRoute and advances Gateway/Backend without falsely advancing DNS/TLS
+      - Kubernetes authorization proves managed-Namespace HTTPRoute patch is allowed and kupilot-system patch is denied
+      - test-only Gateway API CRD carries the required protected-group approval annotation; production remains pinned upstream CRDs plus a conformant controller
+      - Go, go vet, PostgreSQL integration, Web unit/build/Playwright, Buf, Helm, both installer dry-runs, kind smoke and backup/restore gates pass
+      - all six kind Deployments are Available with zero restarts after Helm revision 87
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - migration 00029 is applied, replay-safe and backup/restore passes at schema version 29
+      - PostgreSQL integration proves managed allocation, wrong-TXT rejection, exact-TXT verification and pre-command publish blocking
+      - real kind Agent E2E proves the allocated managed FQDN is used verbatim by the HTTPRoute
+      - all six kind Deployments are Available with zero restarts after Helm revision 92
+      - migration 00030 is applied, replay-safe and backup/restore passes at schema version 30
+      - unit tests prove namespace-scoped Certificate SSA, condition parsing, reason filtering and ledger replay
+      - PostgreSQL integration proves pending conditions remain reconciling, a new command re-observes them and exact ready conditions advance independently
+      - real kind Agent E2E creates Service, HTTPRoute and Certificate, consumes simulated controller status subresources and reaches Gateway/Backend/TLS ready
+      - RBAC allows Certificate writes only in the explicitly managed application Namespace and denies kupilot-system
+      - all six kind Deployments are Available with zero restarts after Helm revision 95
+      - httptest contract verifies DescribeDomainRecords, AddDomainRecord, UpdateDomainRecord and DeleteDomainRecord signatures and exact record semantics
+      - provider tests reject zone escapes, non-TXT public fallback, sensitive server errors and credential leakage; implementation bounds responses to 1 MiB
+      - Go, go vet, PostgreSQL integration, Web unit/build/Playwright, Helm, installer dry-runs, kind smoke and schema-30 backup/restore pass
+      - all six kind Deployments are Available with zero restarts after Helm revision 96
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - migration 00031 is applied, replay-safe and backup/restore passes at schema version 31
+      - PostgreSQL integration proves exactly one DNS lease winner and automatic FakeDNS activation
+      - DNS Worker unit test proves claim, reconcile and context shutdown behavior
+      - real kind Agent E2E reaches active only after the Scheduler writes and verifies the FakeDNS CNAME
+      - full Go, go vet, PostgreSQL integration, Web, Playwright, Buf, Helm, installer dry-run and kind smoke gates pass
+      - all six kind Deployments are Available with zero restarts after Helm revision 99
+    external_validation:
+      - AliDNS managed-zone CNAME create, update, lookup and delete with a user-supplied account
+      - public recursive TXT lookup and cert-manager DNS-01 against a real delegated domain
+    next_action: wait for user-operated AliDNS/public-domain validation; continue WP-11 locally
+
+  WP-11:
+    title: 普通应用卷控制器
+    status: implemented_awaiting_external_validation
+    dependencies: [WP-05, WP-08]
+    completed_scope:
+      - ApplicationVolume facts and FakeStorage contract
+      - RWO request validation baseline
+      - schema 32 binds StorageProfile to a ready Cluster and persists Volume command, Operation, failure, diagnostics and version facts
+      - operator StorageProfile creation stores the physical StorageClass mapping while tenant listing is filtered through its environment PlacementTarget
+      - tenant StorageProfile projection exposes only logical name, class capabilities, access modes and expansion support without Cluster, Namespace, PVC or PV identity
+      - dynamic volume creation verifies tenant Application/Environment scope and StorageProfile availability
+      - volume provisioning resolves the committed Release placement, rejects unsupported access modes and blocks RWO for multi-replica Releases
+      - apply_volume.v1 is a durable allowlisted Agent command with namespace and payload validation plus exactly-once ledger replay
+      - Cluster Agent applies PVC with Kubernetes Server-Side Apply only inside an explicitly managed application Namespace and waits for Bound
+      - successful receipts atomically persist VolumeBinding, advance ApplicationVolume to bound and complete the tenant Operation
+      - tenant Operation result is explicitly projected so claim UID, PVC name, Namespace and Cluster identity remain internal
+      - enterprise Web selects an eligible StorageProfile, queues provisioning and polls pending/provisioning/bound/failed states
+      - Cluster Agent safely summarizes StorageClass provisioner, binding mode, expansion and allowlisted RWO/RWX capability without parameters or credentials
+      - schema 33 records Agent discovery ownership, provisioner, binding mode, Kubernetes UID and last discovery time
+      - full and incremental resource batches automatically create, update and withdraw Agent-discovered StorageProfiles
+      - unannotated StorageClasses default to RWO; RWX is advertised only through the explicit kupilot.io/access-modes annotation
+      - existing PVC provisioning uses a separate bind_existing_volume.v1 read-only validation command
+      - existing PVC validation requires a managed Namespace, Bound phase, compatible access mode and sufficient capacity
+      - existing PVC and dynamic PVC share the same durable VolumeBinding, Operation projection, Audit and Outbox completion path
+      - enterprise Web can bind an existing PVC and polls its validation result without exposing Cluster or Namespace identity
+      - bound volumes are frozen into immutable Release Snapshot config_refs before submission or approval
+      - Release Worker consumes only the checksum-covered snapshot and never re-reads mutable volume state
+      - apply_release.v1 carries bounded volume identity, PVC, access mode and mount path with duplicate and unsafe-path rejection
+      - Cluster Agent injects PVC volumes and application-container mounts into Deployment and StatefulSet Server-Side Apply
+      - volume placement is pinned to the bound Cluster and RWO is rejected before creating a multi-replica Release
+      - enterprise Web explicitly communicates that a bound volume is mounted by the next Release
+      - schema 34 separates effective, requested and observed capacity and persists idle/expanding/succeeded/failed expansion state
+      - expansion API requires Idempotency-Key plus If-Match and rejects equal-size or shrink requests before command creation
+      - only bound dynamic volumes on an expansion-capable StorageProfile can queue expand_volume.v1
+      - Cluster Agent performs a resource-version-fenced bounded PVC capacity merge patch and waits for status capacity convergence
+      - successful and failed expansion receipts preserve effective capacity semantics while exposing terminal Operation and Web state
+      - schema 35 records detach and permanent-delete lifecycle timestamps without removing audit facts
+      - Retain detach requires ETag and idempotency, preserves the PVC/VolumeBinding and excludes the volume from future Release snapshots
+      - permanent deletion is limited to detached KubePilot-created dynamic PVCs and requires the exact logical volume name
+      - nonterminal immutable Release snapshots referencing the volume block permanent deletion
+      - delete_volume.v1 is fenced by managed Namespace, KubePilot ownership label and the original PVC UID
+      - user-provided existing PVCs can be detached but can never be permanently deleted by the platform
+      - enterprise Web exposes separate detach-and-retain and permanent-delete controls with explicit confirmation
+    remaining_scope:
+      - Longhorn expansion and node-failure external validation
+    evidence:
+      - migration 00032 is applied, replay-safe and backup/restore passes at schema version 32
+      - Kubernetes fake-client tests prove PVC ApplyPatchType, managed Namespace boundary, StorageClass, capacity, RWO/RWX and Bound result projection
+      - Agent ledger test proves apply_volume.v1 executes once across durable ledger restart
+      - PostgreSQL integration proves StorageProfile tenant filtering, command/Operation creation, bound receipt, VolumeBinding persistence and RWO multi-replica rejection
+      - PostgreSQL integration injects physical Cluster, Namespace, PVC and claim UID facts and proves the tenant Operation omits them
+      - real kind mTLS E2E creates a standard dynamic PVC, schedules a consumer, reaches Bound and records exactly one command execution
+      - Kubernetes authorization allows PVC patch only in the managed application Namespace and denies kupilot-system
+      - OpenAPI, REST handlers, Web type/client flow and Headless Playwright remain passing
+      - Go, go vet, PostgreSQL integration, frontend, Buf, Helm, installer dry-runs, kind smoke and schema-32 backup/restore gates pass
+      - Helm revision 100 has all six Deployments Available with zero restarts
+      - protected kinelyx-infra container IDs, health, Network and Volumes remained unchanged
+      - migration 00033 is applied, replay-safe and backup/restore passes at schema version 33
+      - collector unit test proves StorageClass parameters are excluded while provisioner, binding mode, expansion and explicit access modes are preserved
+      - PostgreSQL integration proves automatic discovery, tenant listing, tombstone withdrawal and manual physical identity omission
+      - Kubernetes fake-client tests prove existing PVC Bound, capacity and access-mode validation plus undersized-claim rejection
+      - Agent ledger test proves bind_existing_volume.v1 executes once across durable restart
+      - real kind mTLS E2E auto-discovers the standard StorageClass without the operator creation API
+      - real kind mTLS E2E validates a pre-existing Bound PVC and persists exactly one bind command and VolumeBinding
+      - full Go, go vet, PostgreSQL integration, Web/Playwright, Buf, Helm, installer dry-run, kind smoke and schema-33 backup/restore gates pass
+      - Helm revision 103 has all six Deployments Available with zero restarts
+      - PostgreSQL integration proves two bound volumes are checksum-frozen into a new Release Snapshot and projected into one apply_release.v1 command
+      - PostgreSQL integration rejects a new multi-replica Release while its immutable snapshot contains an RWO volume
+      - Agent fake-client and durable-ledger tests prove PVC and mount injection and strict payload replay
+      - real kind mTLS E2E proves two PVC mounts enter the Deployment, the application Pod is recreated, and a marker remains readable from the dynamic PVC
+      - rollback to the earlier volume-free immutable snapshot succeeds without deleting retained PVC data
+      - mount paths under proc, sys, dev, etc/kubernetes and service-account Secret paths are rejected before persistence and again at Agent execution
+      - full Go, go vet, PostgreSQL integration, Web/Playwright, Buf, Helm, installer dry-run, kind smoke and schema-33 backup/restore gates pass
+      - Helm revision 108 has all six Deployments Available with zero restarts
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - migration 00034 is applied, replay-safe and backup/restore passes at schema version 34
+      - PostgreSQL integration proves shrink/equal rejection creates no command, successful expansion converges all capacity views, and failure retains prior effective capacity
+      - Agent fake-client test proves the merge patch changes only requested storage inside a managed Namespace and rejects shrink
+      - Agent durable ledger test proves expand_volume.v1 executes exactly once across restart
+      - real kind mTLS E2E uses an Agent-discovered expansion-capable StorageClass, performs online 1Gi to 2Gi expansion, observes controller status and reads unchanged data afterward
+      - kind local-path lacks a CSI resizer, so only the controller status write is simulated; Longhorn data-plane proof remains external validation
+      - full Go, go vet, PostgreSQL integration, Web/Playwright, Buf, Helm, installer dry-run, kind smoke and schema-34 backup/restore gates pass
+      - Helm revision 115 has all six Deployments Available with zero restarts
+      - no release, volume, capacity, governance or expandable-StorageClass E2E fixtures remain
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - migration 00035 is applied, replay-safe and backup/restore passes at schema version 35
+      - PostgreSQL integration proves stale ETag rejection, retained binding, future snapshot exclusion, exact-name fencing and tenant-safe delete Operation
+      - PostgreSQL integration proves existing user PVC deletion is rejected and wrong confirmation creates no Agent command
+      - Agent fake-client test proves label plus UID preconditions and durable ledger test proves delete_volume.v1 executes once
+      - real kind mTLS E2E proves detach retains both PVC types, dynamic permanent deletion removes only the owned PVC, and existing PVC remains
+      - Kubernetes authorization allows PVC deletion only in the explicitly managed application Namespace and denies kupilot-system
+      - full Go, go vet, PostgreSQL integration, Web/Playwright, Buf, Helm, installer dry-run, kind smoke and schema-35 backup/restore gates pass
+      - Helm revision 120 has all six Deployments Available with zero restarts
+      - no release, volume, capacity, governance, expandable-StorageClass or managed-Namespace E2E fixtures remain
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+    external_validation:
+      - Longhorn online expansion and node-failure data availability on user-provided Ubuntu infrastructure
+    next_action: wait for user-operated Longhorn validation; continue WP-12 locally
+
+  WP-12:
+    title: 加固、升级、离线和发布候选
+    status: release_candidate_awaiting_external_validation
+    dependencies: [WP-04, WP-05, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11]
+    completed_scope:
+      - basic CI, Playwright, fault target safety script and release artifact skeleton
+      - blocking security matrix for production runtime, OIDC, tenant isolation, SSE, credentials, Agent boundaries and log redaction
+      - Helm and API, Scheduler and Agent Hub process startup reject production simulators, dev principals and plaintext Hub transport
+      - scoped dependency and kind Pod fault recovery matrix with protected-project fencing
+      - API, audit, Agent connection, resource snapshot and concurrent release performance matrix
+      - N-to-N-plus-1 migration interruption, concurrency, repeated upgrade and Helm rollback matrix
+      - independent desktop and Pixel 7 Playwright servers with real mobile interaction coverage
+      - explicit-context diagnostic archive with bounded Kubernetes state and credential redaction
+      - 13-image linux/amd64 offline archive with target-platform config digests and non-empty SPDX 2.3 SBOMs
+      - GitHub Actions native amd64 rebuild and full kind/Agent/OIDC/fault/upgrade job definition
+      - complete release-candidate gate across unit, integration, browser, kind, security, performance, upgrade, fault, diagnostic and release artifacts
+      - release-bundle installer resolves its packaged Chart, automatically layers offline image values and imports the pinned image archive for standalone k3s
+      - production deployment values support external OIDC bootstrap identity, same-origin Web/API, configurable Services and public Agent Hub DNS SAN
+      - Cluster Agent validates an explicit external Hub TLS server name instead of forcing localhost
+      - final-controller deployment manual, safe values template and evidence/signoff report are packaged with the release candidate
+    remaining_scope:
+      - external infrastructure validation and human product signoff only
+    evidence:
+      - make test-security passes all SEC-RUNTIME, SEC-OIDC, SEC-SSE, SEC-CREDENTIAL, SEC-AGENT, SEC-LOG and SEC-TENANT cases
+      - production and development Helm templates pass their expected fail-closed and allowed configurations
+      - kind smoke, PostgreSQL integration, Playwright and schema-35 backup/restore pass after the security changes
+      - all six kind Deployments are Available with zero restarts and backend runtime mode is explicitly development
+      - protected kinelyx-infra PostgreSQL, Redis and MinIO IDs, health, Network and Volumes remain unchanged
+      - make test-faults proves PostgreSQL, Redis, NATS and MinIO outages fail readiness and recover automatically
+      - make test-faults replaces all six kind control-plane Pods, verifies new UIDs, Available state and zero restarts
+      - the fault trap restores an interrupted KubePilot dependency and compares protected container, Network and Volume snapshots at every stage
+      - make test-performance measures project query P95 23ms, audit query P95 46ms and audited write P95 54ms at concurrency 20
+      - 100 concurrent gRPC streams complete Hello and Heartbeat while 100 PostgreSQL connection/heartbeat facts persist without loss
+      - a 5000-Pod full resource snapshot persists atomically in about 1.3 seconds and is fully cleaned after the test
+      - 20 cross-cluster Release executions produce exactly 20 Reservations, Audit events and Outbox events without task loss
+      - performance fixture cleanup leaves zero matching Project, Cluster, Agent registration and resource-summary rows
+      - migration runner holds a PostgreSQL advisory lock so concurrent Migrator Jobs serialize before version checks
+      - make test-upgrade proves repeated schema 34 application, failed schema 35 transactional rollback and two concurrent successful N+1 migrators
+      - actual schema 34 to 35 upgrade preserves sentinel data and remains compatible with the version-34 field projection
+      - three Helm upgrade revisions and rollback restore the original Worker configuration while schema, project count and kind smoke remain stable
+      - temporary kupilot_upgrade databases are removed and all six kind Deployments recover Available with zero restarts
+      - make test-release-candidate passes the complete automated gate on 2026-07-23
+      - desktop Chromium and Pixel 7 both pass against isolated API and Web ports without reusing the kind NodePort
+      - real kind Agent E2E passes registration, rotation, resources, commands, release, domain, volume lifecycle, recovery and revocation
+      - five OIDC identities pass production separation-of-duties Headless E2E
+      - diagnostic bundle verifier passes API, Kubernetes, path, size, permission and secret-pattern checks
+      - dist/release/0.1.0-rc.1.tar.gz is linux/amd64 build_mode=rebuilt with 13 target-platform images and 13 non-empty image SBOMs
+      - release tarball SHA-256 verification passes and the formal verifier rejects local_dev_reuse artifacts
+      - final project query P95 21ms, audit P95 55ms and audited write P95 73ms remain below the 500ms gate
+      - all six kind Deployments are Available after dependency and Pod fault replacement
+      - protected kinelyx-infra container IDs, health, Network and Volumes remain unchanged after the complete gate
+      - make test-installer proves source and packaged Chart discovery, offline values layering, missing-config rejection, Agent Hub NodePort, CORS, bootstrap identity and public DNS SAN rendering
+      - Go unit suite, WP-12 security matrix, Helm lint, standalone/kubernetes installer dry-runs and external-validation values rendering pass after deployment-handoff changes
+      - rebuilt dist/release/0.1.0-rc.1.tar.gz has SHA-256 272fdd4a465061842938804ac38f8243a2372512a20bd917de1438cf6933ca6e and passes formal offline verification
+      - the rebuilt bundle contains DEPLOYMENT_AND_VALIDATION.md plus external-validation values and report templates
+      - protected kinelyx-infra container IDs d25557271238, 3501c9c40abd and 2a1c01220e82 remained healthy and unchanged across the rebuild
+      - 2026-12-09 initial Git commit checks passed make doctor, Go unit tests, Web unit tests and build, Buf lint, and Helm lint
+      - 2026-12-09 protected Docker snapshots matched before and after the checks, with healthy PostgreSQL 6b87daa85b4e, Redis 5664139c1cdb and MinIO 4d6beced3915 plus unchanged port mappings, network and volumes
+    next_action: collect user-operated Ubuntu/RKE2, AliDNS, Longhorn and human product-signoff evidence without changing the release-candidate classification prematurely
+
+external_validation:
+  controller_manual: docs/mvp/21-发布候选部署与人工验证总控手册.md
+  report_template: deploy/examples/external-validation-report.md
+  ubuntu_24_04_amd64_standalone:
+    status: pending_user_validation
+  rke2_three_node:
+    status: pending_user_validation
+  alidns_public_chain:
+    status: pending_user_validation
+  longhorn_expansion_and_node_failure:
+    status: pending_user_validation
+  human_product_signoff:
+    status: pending
+
+resume_instruction: >-
+  Read docs/mvp/15-持续开发闭环执行计划.md and this file, run make doctor,
+  verify protected assets, then collect only the pending external-validation evidence.
+  Keep the project at release_candidate_awaiting_external_validation until every real
+  infrastructure check and human product signoff has evidence; never mark production_validated early.

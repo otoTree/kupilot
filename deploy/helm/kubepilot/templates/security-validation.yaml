@@ -1,0 +1,20 @@
+{{- if not (has .Values.global.runtimeMode (list "development" "production")) }}
+{{- fail "global.runtimeMode must be development or production" }}
+{{- end }}
+{{- if eq .Values.global.runtimeMode "production" }}
+{{- if ne .Values.api.authMode "oidc" }}
+{{- fail "production mode requires api.authMode=oidc" }}
+{{- end }}
+{{- if ne .Values.web.runtime.authMode "oidc" }}
+{{- fail "production mode requires web.runtime.authMode=oidc" }}
+{{- end }}
+{{- if eq .Values.scheduler.dnsMode "fake" }}
+{{- fail "production mode rejects scheduler.dnsMode=fake" }}
+{{- end }}
+{{- if .Values.agentHub.insecureDev }}
+{{- fail "production mode rejects agentHub.insecureDev=true" }}
+{{- end }}
+{{- if and .Values.bootstrapAdmin.enabled (empty .Values.bootstrapAdmin.oidcSubject) }}
+{{- fail "bootstrapAdmin.oidcSubject is required when bootstrapAdmin.enabled=true" }}
+{{- end }}
+{{- end }}

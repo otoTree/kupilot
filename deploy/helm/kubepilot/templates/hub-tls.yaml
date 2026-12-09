@@ -1,0 +1,21 @@
+{{- if and .Values.agentHub.enabled (not .Values.agentHub.insecureDev) }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.agentHub.tlsSecretName }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.agentHub.tlsSecretName }}
+type: kubernetes.io/tls
+data:
+  {{- if $existing }}
+  ca.crt: {{ index $existing.data "ca.crt" }}
+  tls.crt: {{ index $existing.data "tls.crt" }}
+  tls.key: {{ index $existing.data "tls.key" }}
+  {{- else }}
+  {{- $ca := genCA "KubePilot Agent CA" 3650 }}
+  {{- $dnsNames := concat (list "kupilot-agent-hub" "kupilot-agent-hub.kupilot-system.svc" "localhost") .Values.agentHub.tlsDNSNames | uniq }}
+  {{- $server := genSignedCert "kupilot-agent-hub" nil $dnsNames 825 $ca }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $server.Cert | b64enc }}
+  tls.key: {{ $server.Key | b64enc }}
+  {{- end }}
+{{- end }}

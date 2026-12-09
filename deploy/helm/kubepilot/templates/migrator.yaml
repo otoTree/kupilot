@@ -1,0 +1,26 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kupilot-migrator-{{ .Release.Revision }}
+  {{- if ne .Values.deploymentMode "standalone" }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+  {{- end }}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrator
+          image: {{ .Values.migrator.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: database-url}}
+            - {name: MIGRATIONS_DIR, value: /migrations}
+            - {name: KUPILOT_BOOTSTRAP_ADMIN_ENABLED, value: {{ .Values.bootstrapAdmin.enabled | quote }}}
+            - {name: KUPILOT_BOOTSTRAP_ADMIN_SUBJECT, value: {{ .Values.bootstrapAdmin.oidcSubject | quote }}}
+            - {name: KUPILOT_BOOTSTRAP_ADMIN_EMAIL, value: {{ .Values.bootstrapAdmin.email | quote }}}
+            - {name: KUPILOT_BOOTSTRAP_ADMIN_DISPLAY_NAME, value: {{ .Values.bootstrapAdmin.displayName | quote }}}

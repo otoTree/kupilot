@@ -1,0 +1,7 @@
+apiVersion: v2
+name: kubepilot
+description: KubePilot Sprint 0 development chart
+type: application
+version: 0.1.0
+appVersion: dev
+

@@ -1,0 +1,110 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: kupilot_dev
+          POSTGRES_USER: kupilot_dev
+          POSTGRES_PASSWORD: kupilot_dev_only
+        ports: ["15432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kupilot_dev -d kupilot_dev"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4.5-alpine
+        ports: ["16379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26.x", cache: true}
+      - uses: actions/setup-node@v4
+        with: {node-version: "24", cache: "pnpm"}
+      - uses: pnpm/action-setup@v4
+        with: {version: "10.28.0", run_install: false}
+      - uses: bufbuild/buf-setup-action@v1
+        with: {version: "1.71.0"}
+      - run: buf lint
+      - run: buf generate
+      - run: git diff --exit-code -- gen
+      - run: go test ./...
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/web test -- --run
+      - run: pnpm --dir apps/web build
+      - run: >-
+          ruby -e 'require "yaml"; d=YAML.load_file("api/openapi/kubepilot.yaml"); abort "invalid OpenAPI" unless d["openapi"] && d["paths"]; abort "missing operationId" if d["paths"].values.flat_map { |v| v.is_a?(Hash) ? v.values : [] }.select { |v| v.is_a?(Hash) }.any? { |v| v["operationId"].to_s.empty? }'
+      - run: helm lint deploy/helm/kubepilot
+      - run: helm template kupilot-dev deploy/helm/kubepilot --set global.imagePullPolicy=Never >/tmp/kupilot-rendered.yaml
+      - run: test "$(grep -c '^kind:' /tmp/kupilot-rendered.yaml)" -ge 8
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: scripts/dev/migrate.sh
+        env:
+          MIGRATE_USE_DATABASE_URL: "1"
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+      - run: go test -tags=integration ./tests/integration/...
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+      - run: go test -tags=performance ./tests/performance -count=1
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+      - run: scripts/ci/upgrade-matrix.sh
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+          POSTGRES_ADMIN_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/postgres?sslmode=disable
+          KUPILOT_UPGRADE_SKIP_HELM: "true"
+      - run: make test-security
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+      - run: scripts/ci/backup-restore.sh
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+          POSTGRES_ADMIN_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/postgres?sslmode=disable
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm --dir apps/web test:e2e
+        env:
+          DATABASE_URL: postgres://kupilot_dev:kupilot_dev_only@127.0.0.1:15432/kupilot_dev?sslmode=disable
+      - uses: anchore/sbom-action/download-syft@v0
+      - run: scripts/release/build-artifacts.sh
+        env:
+          KUPILOT_PULL_MISSING_IMAGES: "true"
+          KUPILOT_RELEASE_PLATFORM: linux/amd64
+          KUPILOT_REQUIRE_REBUILT: "true"
+
+  kind:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.26.x", cache: true}
+      - uses: actions/setup-node@v4
+        with: {node-version: "24", cache: "pnpm"}
+      - uses: pnpm/action-setup@v4
+        with: {version: "10.28.0", run_install: false}
+      - uses: bufbuild/buf-setup-action@v1
+        with: {version: "1.71.0"}
+      - run: sudo apt-get update && sudo apt-get install -y lsof postgresql-client uuid-runtime
+      - run: go install sigs.k8s.io/kind@v0.30.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: make dev-up
+      - run: make dev-deploy
+        env: {CI: "true"}
+      - run: scripts/dev/e2e-agent-mtls.sh
+      - run: scripts/dev/e2e-governance-oidc.sh
+      - run: make test-upgrade
+      - run: make test-faults
+        env:
+          KUPILOT_PROTECTED_REQUIRED: "false"
+      - run: kubectl --context kind-kupilot-dev -n kupilot-system wait --for=condition=Available deployment --all --timeout=180s

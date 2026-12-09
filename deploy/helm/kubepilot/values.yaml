@@ -1,0 +1,124 @@
+api:
+  image: kupilot/api-server:dev
+  authMode: oidc
+  oidcIssuer: http://127.0.0.1:18081/dex
+  oidcClientID: kupilot-web
+  corsAllowedOrigin: http://127.0.0.1:15173
+  managedDomainSuffix: apps.kupilot.test
+  service:
+    type: NodePort
+    port: 8080
+    nodePort: 30080
+  aliDNS:
+    endpoint: https://alidns.aliyuncs.com/
+    zone: ""
+web:
+  image: kupilot/web:dev
+  service:
+    type: NodePort
+    port: 8080
+    nodePort: 30173
+  runtime:
+    apiBaseURL: /api/v1
+    authMode: oidc
+    oidcIssuer: http://127.0.0.1:18081/dex
+    oidcClientID: kupilot-web
+migrator:
+  image: kupilot/migrator:dev
+worker:
+  image: kupilot/worker:dev
+  pollInterval: 1s
+  errorBackoff: 2s
+  leaseTTL: 30s
+  commandTTL: 10m
+scheduler:
+  image: kupilot/scheduler:dev
+  dnsMode: alidns
+  gatewayTarget: ""
+  pollInterval: 1s
+  errorBackoff: 2s
+  leaseTTL: 30s
+provisioner:
+  image: kupilot/provisioner:dev
+  serviceAccountName: kupilot-provisioner
+  pollInterval: 1s
+  errorBackoff: 2s
+  leaseTTL: 30s
+  sshTimeout: 30s
+  maxOutputBytes: 1048576
+  # Paths refer to files already present on managed hosts. Leave empty until
+  # paired with the exact SHA-256 of the pinned offline artifact.
+  rke2ArtifactPath: ""
+  rke2ArtifactSHA256: ""
+  k3sArtifactPath: ""
+  k3sArtifactSHA256: ""
+agentHub:
+  image: kupilot/agent-hub:dev
+  enabled: true
+  address: 0.0.0.0:8443
+  insecureDev: false
+  tlsSecretName: kupilot-agent-hub-tls
+  tlsDNSNames: []
+  service:
+    type: ClusterIP
+    port: 8443
+    nodePort: null
+agentCA:
+  secretName: kupilot-agent-ca
+clusterAgent:
+  image: kupilot/cluster-agent:dev
+deploymentMode: kubernetes
+global:
+  imagePullPolicy: IfNotPresent
+  runtimeMode: production
+runtimeSecret:
+  name: kupilot-runtime
+  create: true
+  databaseURL: postgres://kupilot_dev:kupilot_dev_only@host.docker.internal:15432/kupilot_dev?sslmode=disable
+  redisAddress: host.docker.internal:16379
+  redisPassword: kupilot_dev_only
+  natsURL: nats://host.docker.internal:14222
+  s3Endpoint: http://host.docker.internal:19010/minio/health/live
+  aliDNSAccessKeyID: ""
+  aliDNSAccessKeySecret: ""
+standalone:
+  postgres:
+    image: postgres:16.10-alpine
+    database: kupilot
+    username: kupilot
+    password: kupilot-standalone-change-me
+    storage: 10Gi
+  redis:
+    image: redis:7.4.5-alpine
+    password: kupilot-standalone-change-me
+    storage: 2Gi
+  nats:
+    image: nats:2.11.8-alpine
+    storage: 2Gi
+  minio:
+    image: minio/minio:RELEASE.2025-07-23T15-54-02Z
+    rootUser: kupilot
+    rootPassword: kupilot-standalone-change-me
+    storage: 10Gi
+  dex:
+    enabled: true
+    image: ghcr.io/dexidp/dex:v2.41.1
+    storage: 1Gi
+    allowedOrigins:
+      - http://127.0.0.1:15173
+    redirectURIs:
+      - http://127.0.0.1:15173/callback
+    admin:
+      email: dev@kupilot.local
+      hash: "$2y$10$XoRFrzITJ/6ljYxWkTjYGu75irr7NfWDdq4QlPBWDczLE0BtGK3kK"
+      username: KubePilot Admin
+      userID: dev-user
+    service:
+      type: ClusterIP
+      port: 8080
+      nodePort: null
+bootstrapAdmin:
+  enabled: false
+  oidcSubject: ""
+  email: ""
+  displayName: ""

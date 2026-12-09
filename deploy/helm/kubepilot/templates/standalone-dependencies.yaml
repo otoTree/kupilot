@@ -1,0 +1,198 @@
+{{- if eq .Values.deploymentMode "standalone" }}
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-postgres}
+spec:
+  selector: {app: kupilot-postgres}
+  ports: [{port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: kupilot-postgres}
+spec:
+  serviceName: kupilot-postgres
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-postgres}}
+  template:
+    metadata: {labels: {app: kupilot-postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.standalone.postgres.image }}
+          env:
+            - {name: POSTGRES_DB, value: {{ .Values.standalone.postgres.database | quote }} }
+            - {name: POSTGRES_USER, value: {{ .Values.standalone.postgres.username | quote }} }
+            - {name: POSTGRES_PASSWORD, value: {{ .Values.standalone.postgres.password | quote }} }
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: ["pg_isready", "-U", {{ .Values.standalone.postgres.username | quote }}]}, initialDelaySeconds: 3, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.standalone.postgres.storage }}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-redis}
+spec:
+  selector: {app: kupilot-redis}
+  ports: [{port: 6379, targetPort: 6379}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: kupilot-redis-data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ .Values.standalone.redis.storage }}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-redis}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-redis}}
+  template:
+    metadata: {labels: {app: kupilot-redis}}
+    spec:
+      containers:
+        - name: redis
+          image: {{ .Values.standalone.redis.image }}
+          args: ["redis-server", "--appendonly", "yes", "--requirepass", {{ .Values.standalone.redis.password | quote }}]
+          ports: [{containerPort: 6379}]
+          readinessProbe: {exec: {command: ["redis-cli", "-a", {{ .Values.standalone.redis.password | quote }}, "ping"]}, initialDelaySeconds: 3, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: kupilot-redis-data}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-nats}
+spec:
+  selector: {app: kupilot-nats}
+  ports: [{port: 4222, targetPort: 4222}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: kupilot-nats-data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ .Values.standalone.nats.storage }}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-nats}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-nats}}
+  template:
+    metadata: {labels: {app: kupilot-nats}}
+    spec:
+      containers:
+        - name: nats
+          image: {{ .Values.standalone.nats.image }}
+          args: ["--jetstream", "--store_dir", "/data"]
+          ports: [{containerPort: 4222}]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: kupilot-nats-data}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-minio}
+spec:
+  selector: {app: kupilot-minio}
+  ports: [{port: 9000, targetPort: 9000}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: kupilot-minio-data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ .Values.standalone.minio.storage }}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-minio}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-minio}}
+  template:
+    metadata: {labels: {app: kupilot-minio}}
+    spec:
+      containers:
+        - name: minio
+          image: {{ .Values.standalone.minio.image }}
+          args: ["server", "/data"]
+          env:
+            - {name: MINIO_ROOT_USER, value: {{ .Values.standalone.minio.rootUser | quote }} }
+            - {name: MINIO_ROOT_PASSWORD, value: {{ .Values.standalone.minio.rootPassword | quote }} }
+          ports: [{containerPort: 9000}]
+          readinessProbe: {httpGet: {path: /minio/health/ready, port: 9000}, initialDelaySeconds: 3, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: kupilot-minio-data}}]
+{{- if .Values.standalone.dex.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kupilot-dex-config}
+data:
+  config.yaml: |
+    issuer: {{ .Values.api.oidcIssuer }}
+    storage:
+      type: sqlite3
+      config: {file: /var/dex/dex.db}
+    web:
+      http: 0.0.0.0:8080
+      allowedOrigins:
+      {{- range .Values.standalone.dex.allowedOrigins }}
+        - {{ . | quote }}
+      {{- end }}
+    oauth2: {skipApprovalScreen: true}
+    enablePasswordDB: true
+    staticPasswords:
+      - email: {{ .Values.standalone.dex.admin.email | quote }}
+        hash: {{ .Values.standalone.dex.admin.hash | quote }}
+        username: {{ .Values.standalone.dex.admin.username | quote }}
+        userID: {{ .Values.standalone.dex.admin.userID | quote }}
+    staticClients:
+      - id: {{ .Values.api.oidcClientID }}
+        name: KubePilot Web
+        public: true
+        redirectURIs:
+        {{- range .Values.standalone.dex.redirectURIs }}
+          - {{ . | quote }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-dex}
+spec:
+  type: {{ .Values.standalone.dex.service.type }}
+  selector: {app: kupilot-dex}
+  ports:
+    - port: {{ .Values.standalone.dex.service.port }}
+      targetPort: 8080
+      {{- if and (or (eq .Values.standalone.dex.service.type "NodePort") (eq .Values.standalone.dex.service.type "LoadBalancer")) .Values.standalone.dex.service.nodePort }}
+      nodePort: {{ .Values.standalone.dex.service.nodePort }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: kupilot-dex-data}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ .Values.standalone.dex.storage }}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-dex}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-dex}}
+  template:
+    metadata: {labels: {app: kupilot-dex}}
+    spec:
+      containers:
+        - name: dex
+          image: {{ .Values.standalone.dex.image }}
+          args: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports: [{containerPort: 8080}]
+          volumeMounts:
+            - {name: config, mountPath: /etc/dex, readOnly: true}
+            - {name: data, mountPath: /var/dex}
+      volumes:
+        - {name: config, configMap: {name: kupilot-dex-config}}
+        - {name: data, persistentVolumeClaim: {claimName: kupilot-dex-data}}
+{{- end }}
+{{- end }}

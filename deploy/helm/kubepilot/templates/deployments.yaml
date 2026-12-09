@@ -1,0 +1,232 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-api}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-api}}
+  template:
+    metadata: {labels: {app: kupilot-api}}
+    spec:
+      containers:
+        - name: api
+          image: {{ .Values.api.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - {name: KUPILOT_RUNTIME_MODE, value: {{ .Values.global.runtimeMode | quote }} }
+            - {name: KUPILOT_API_ADDRESS, value: "0.0.0.0:8080"}
+            - {name: KUPILOT_AUTH_MODE, value: {{ .Values.api.authMode | quote }} }
+            - {name: OIDC_ISSUER, value: {{ .Values.api.oidcIssuer | quote }} }
+            - {name: OIDC_CLIENT_ID, value: {{ .Values.api.oidcClientID | quote }} }
+            - {name: KUPILOT_CORS_ALLOWED_ORIGIN, value: {{ .Values.api.corsAllowedOrigin | quote }} }
+            - {name: KUPILOT_MANAGED_DOMAIN_SUFFIX, value: {{ .Values.api.managedDomainSuffix | quote }} }
+            - {name: ALIDNS_ENDPOINT, value: {{ .Values.api.aliDNS.endpoint | quote }} }
+            - {name: ALIDNS_ZONE, value: {{ .Values.api.aliDNS.zone | quote }} }
+            - name: ALIDNS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: alidns-access-key-id, optional: true}}
+            - name: ALIDNS_ACCESS_KEY_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: alidns-access-key-secret, optional: true}}
+            - {name: AGENT_CA_CERT_FILE, value: "/var/run/kubepilot/agent-ca/ca.crt"}
+            - {name: AGENT_CA_KEY_FILE, value: "/var/run/kubepilot/agent-ca/ca.key"}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: database-url}}
+            - name: REDIS_ADDR
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: redis-address}}
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: redis-password}}
+            - name: NATS_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: nats-url}}
+            - name: S3_ENDPOINT
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: s3-endpoint}}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}, initialDelaySeconds: 3, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 3, periodSeconds: 10}
+          volumeMounts:
+            - {name: agent-ca, mountPath: /var/run/kubepilot/agent-ca, readOnly: true}
+      volumes:
+        - {name: agent-ca, secret: {secretName: {{ .Values.agentCA.secretName }}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-api}
+spec:
+  type: {{ .Values.api.service.type }}
+  selector: {app: kupilot-api}
+  ports:
+    - port: {{ .Values.api.service.port }}
+      targetPort: 8080
+      {{- if and (or (eq .Values.api.service.type "NodePort") (eq .Values.api.service.type "LoadBalancer")) .Values.api.service.nodePort }}
+      nodePort: {{ .Values.api.service.nodePort }}
+      {{- end }}
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-web}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-web}}
+  template:
+    metadata: {labels: {app: kupilot-web}}
+    spec:
+      containers:
+        - name: web
+          image: {{ .Values.web.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          volumeMounts:
+            - {name: runtime-config, mountPath: /usr/share/nginx/html/runtime-config.js, subPath: runtime-config.js, readOnly: true}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, initialDelaySeconds: 2, periodSeconds: 5}
+      volumes:
+        - name: runtime-config
+          configMap: {name: kupilot-web-runtime}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-web}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector: {app: kupilot-web}
+  ports:
+    - port: {{ .Values.web.service.port }}
+      targetPort: 8080
+      {{- if and (or (eq .Values.web.service.type "NodePort") (eq .Values.web.service.type "LoadBalancer")) .Values.web.service.nodePort }}
+      nodePort: {{ .Values.web.service.nodePort }}
+      {{- end }}
+
+{{- range $name, $component := dict "worker" .Values.worker "scheduler" .Values.scheduler "provisioner" .Values.provisioner }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-{{ $name }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-{{ $name }}}}
+  template:
+    metadata: {labels: {app: kupilot-{{ $name }}}}
+    spec:
+      {{- if eq $name "provisioner" }}
+      serviceAccountName: {{ $component.serviceAccountName }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $component.image }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          env:
+            - {name: KUPILOT_RUNTIME_MODE, value: {{ $.Values.global.runtimeMode | quote }} }
+            - {name: KUPILOT_{{ upper $name }}_ADDRESS, value: "0.0.0.0:8080"}
+            {{- if eq $name "worker" }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $.Values.runtimeSecret.name }}, key: database-url}}
+            - name: KUPILOT_WORKER_ID
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: KUPILOT_WORKER_POLL_INTERVAL, value: {{ $component.pollInterval | quote }}}
+            - {name: KUPILOT_WORKER_ERROR_BACKOFF, value: {{ $component.errorBackoff | quote }}}
+            - {name: KUPILOT_WORKER_LEASE_TTL, value: {{ $component.leaseTTL | quote }}}
+            - {name: KUPILOT_WORKER_COMMAND_TTL, value: {{ $component.commandTTL | quote }}}
+            {{- end }}
+            {{- if eq $name "scheduler" }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $.Values.runtimeSecret.name }}, key: database-url}}
+            - name: KUPILOT_SCHEDULER_WORKER_ID
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: KUPILOT_DNS_MODE, value: {{ $component.dnsMode | quote }}}
+            - {name: KUPILOT_GATEWAY_DNS_TARGET, value: {{ $component.gatewayTarget | quote }}}
+            - {name: KUPILOT_SCHEDULER_POLL_INTERVAL, value: {{ $component.pollInterval | quote }}}
+            - {name: KUPILOT_SCHEDULER_ERROR_BACKOFF, value: {{ $component.errorBackoff | quote }}}
+            - {name: KUPILOT_SCHEDULER_LEASE_TTL, value: {{ $component.leaseTTL | quote }}}
+            - {name: ALIDNS_ENDPOINT, value: {{ $.Values.api.aliDNS.endpoint | quote }} }
+            - {name: ALIDNS_ZONE, value: {{ $.Values.api.aliDNS.zone | quote }} }
+            - name: ALIDNS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: {{ $.Values.runtimeSecret.name }}, key: alidns-access-key-id, optional: true}}
+            - name: ALIDNS_ACCESS_KEY_SECRET
+              valueFrom: {secretKeyRef: {name: {{ $.Values.runtimeSecret.name }}, key: alidns-access-key-secret, optional: true}}
+            {{- end }}
+            {{- if eq $name "provisioner" }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $.Values.runtimeSecret.name }}, key: database-url}}
+            - name: KUPILOT_PROVISIONER_WORKER_ID
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: KUPILOT_PROVISIONER_POLL_INTERVAL, value: {{ $component.pollInterval | quote }}}
+            - {name: KUPILOT_PROVISIONER_ERROR_BACKOFF, value: {{ $component.errorBackoff | quote }}}
+            - {name: KUPILOT_PROVISIONER_LEASE_TTL, value: {{ $component.leaseTTL | quote }}}
+            - {name: KUPILOT_PROVISIONER_SSH_TIMEOUT, value: {{ $component.sshTimeout | quote }}}
+            - {name: KUPILOT_PROVISIONER_MAX_OUTPUT_BYTES, value: {{ printf "%.0f" $component.maxOutputBytes | quote }}}
+            {{- with $component.rke2ArtifactPath }}
+            - {name: KUPILOT_RKE2_ARTIFACT_PATH, value: {{ . | quote }}}
+            {{- end }}
+            {{- with $component.rke2ArtifactSHA256 }}
+            - {name: KUPILOT_RKE2_ARTIFACT_SHA256, value: {{ . | quote }}}
+            {{- end }}
+            {{- with $component.k3sArtifactPath }}
+            - {name: KUPILOT_K3S_ARTIFACT_PATH, value: {{ . | quote }}}
+            {{- end }}
+            {{- with $component.k3sArtifactSHA256 }}
+            - {name: KUPILOT_K3S_ARTIFACT_SHA256, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}, initialDelaySeconds: 2, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 2, periodSeconds: 10}
+{{- end }}
+
+{{- if .Values.agentHub.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kupilot-agent-hub}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kupilot-agent-hub}}
+  template:
+    metadata: {labels: {app: kupilot-agent-hub}}
+    spec:
+      containers:
+        - name: agent-hub
+          image: {{ .Values.agentHub.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args:
+            - "-address"
+            - "{{ .Values.agentHub.address }}"
+            {{- if not .Values.agentHub.insecureDev }}
+            - "-ca"
+            - "/var/run/kubepilot/agent-ca/ca.crt"
+            - "-agent-ca-key"
+            - "/var/run/kubepilot/agent-ca/ca.key"
+            - "-cert"
+            - "/var/run/kubepilot/tls/tls.crt"
+            - "-key"
+            - "/var/run/kubepilot/tls/tls.key"
+            {{- end }}
+          env:
+            - {name: KUPILOT_RUNTIME_MODE, value: {{ .Values.global.runtimeMode | quote }} }
+            - {name: KUPILOT_AGENT_HUB_INSECURE, value: {{ .Values.agentHub.insecureDev | quote }} }
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.runtimeSecret.name }}, key: database-url}}
+          ports: [{containerPort: 8443}]
+          readinessProbe: {tcpSocket: {port: 8443}, initialDelaySeconds: 1, periodSeconds: 2, failureThreshold: 30}
+          livenessProbe: {tcpSocket: {port: 8443}, initialDelaySeconds: 5, periodSeconds: 10, failureThreshold: 6}
+          {{- if not .Values.agentHub.insecureDev }}
+          volumeMounts:
+            - {name: tls, mountPath: /var/run/kubepilot/tls, readOnly: true}
+            - {name: agent-ca, mountPath: /var/run/kubepilot/agent-ca, readOnly: true}
+          {{- end }}
+      {{- if not .Values.agentHub.insecureDev }}
+      volumes:
+        - {name: tls, secret: {secretName: {{ .Values.agentHub.tlsSecretName }}}}
+        - {name: agent-ca, secret: {secretName: {{ .Values.agentCA.secretName }}}}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kupilot-agent-hub}
+spec:
+  type: {{ .Values.agentHub.service.type }}
+  selector: {app: kupilot-agent-hub}
+  ports:
+    - name: grpc
+      port: {{ .Values.agentHub.service.port }}
+      targetPort: 8443
+      {{- if and (or (eq .Values.agentHub.service.type "NodePort") (eq .Values.agentHub.service.type "LoadBalancer")) .Values.agentHub.service.nodePort }}
+      nodePort: {{ .Values.agentHub.service.nodePort }}
+      {{- end }}
+{{- end }}
